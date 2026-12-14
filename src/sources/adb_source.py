@@ -1,0 +1,336 @@
+"""Android ADB media session detector & remote control (USB or Wireless ADB)."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import time
+from typing import Optional
+
+from src.models import MediaSourceType, PlaybackState, TrackInfo
+
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+_DESC_RE = re.compile(r"description=(.+)$", re.MULTILINE)
+_META_SIZE_RE = re.compile(r"metadata:\s*size=\d+,\s*description=(.+)$", re.MULTILINE)
+_STATE_RE = re.compile(
+    r"state=PlaybackState\s*\{state=(?:[A-Z_]+\()?(\d+)\)?,\s*position=(-?\d+),\s*buffered position=-?\d+,\s*speed=([\d.-]+),\s*updated=(\d+)"
+)
+_STATE_SIMPLE_RE = re.compile(r"state=(?:[A-Z_]+\()?(\d+)\)?")
+_DURATION_RE = re.compile(r"METADATA_KEY_DURATION\s*=\s*(\d+)")
+_TITLE_RE = re.compile(r"METADATA_KEY_(?:DISPLAY_)?TITLE\s*=\s*(.+)")
+_ARTIST_RE = re.compile(r"METADATA_KEY_(?:ALBUM_)?ARTIST\s*=\s*(.+)")
+_ALBUM_RE = re.compile(r"METADATA_KEY_ALBUM\s*=\s*(.+)")
+_ACTIVE_RE = re.compile(r"\bactive=(true|false)\b", re.IGNORECASE)
+_SPLIT_MARKER = "__NUSA_SPLIT__"
+
+
+def find_adb_executable() -> Optional[str]:
+    """Locate adb.exe on PATH or in common WinGet/Android SDK locations."""
+    found = shutil.which("adb")
+    if found:
+        return found
+
+    local_app = os.environ.get("LOCALAPPDATA", "")
+    candidates = [
+        Path(local_app) / "Android" / "Sdk" / "platform-tools" / "adb.exe",
+        Path(local_app)
+        / "Microsoft"
+        / "WinGet"
+        / "Packages"
+        / "Google.PlatformTools_Microsoft.Winget.Source_8wekyb3d8bbwe"
+        / "platform-tools"
+        / "adb.exe",
+    ]
+    for cand in candidates:
+        if cand.exists():
+            return str(cand)
+
+    # Search WinGet packages folder dynamically if present
+    winget_dir = Path(local_app) / "Microsoft" / "WinGet" / "Packages"
+    if winget_dir.exists():
+        for match in winget_dir.glob("Google.PlatformTools*/platform-tools/adb.exe"):
+            return str(match)
+    return None
+
+
+class AdbSource:
+    """Polls Android media_session over ADB when a phone is connected."""
+
+    def __init__(self) -> None:
+        self._adb = find_adb_executable()
+        self._last_device_check = 0.0
+        self._connected_serial: Optional[str] = None
+        self._last_conn_status: tuple[str, Optional[str]] = ("disconnected", None)
+        self._model_cache: dict[str, str] = {}
+
+    @property
+    def available(self) -> bool:
+        return self._adb is not None
+
+    @property
+    def adb_path(self) -> Optional[str]:
+        return self._adb
+
+    def _run(self, args: list[str], timeout: float = 2.0) -> Optional[str]:
+        if not self._adb:
+            return None
+        try:
+            res = subprocess.run(
+                [self._adb, *args],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+                creationflags=_NO_WINDOW,
+            )
+            if res.returncode == 0:
+                return res.stdout
+            return None
+        except Exception:
+            return None
+
+    def _run_with_status(self, args: list[str], timeout: float = 8.0) -> tuple[bool, str]:
+        if not self._adb:
+            return False, "No se encontró adb.exe en el sistema."
+        try:
+            res = subprocess.run(
+                [self._adb, *args],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+                creationflags=_NO_WINDOW,
+            )
+            out = (res.stdout + "\n" + res.stderr).strip()
+            return res.returncode == 0, out
+        except Exception as exc:
+            return False, str(exc)
+
+    def pair_device(self, host_port: str, pairing_code: str) -> tuple[bool, str]:
+        """Pair with an Android phone via Wireless Debugging (adb pair IP:PORT CODE)."""
+        return self._run_with_status(["pair", host_port.strip(), pairing_code.strip()], timeout=10.0)
+
+    def connect_device(self, host_port: str) -> tuple[bool, str]:
+        """Connect to a paired Android phone over Wi-Fi (adb connect IP:PORT)."""
+        ok, out = self._run_with_status(["connect", host_port.strip()], timeout=8.0)
+        if ok and ("connected" in out.lower() or "already" in out.lower()):
+            self._last_device_check = 0.0
+            return True, out
+        return False, out or "No se pudo conectar."
+
+    def get_connection_status(self) -> tuple[str, Optional[str]]:
+        """Return ('connected'|'unauthorized'|'disconnected'|'no_adb', serial)."""
+        if not self._adb:
+            return ("no_adb", None)
+
+        now = time.monotonic()
+        if now - self._last_device_check < 2.0 and self._last_conn_status[0] == "connected":
+            return self._last_conn_status
+
+        self._last_device_check = now
+        out = self._run(["devices"], timeout=1.5)
+        if not out:
+            self._connected_serial = None
+            self._last_conn_status = ("disconnected", None)
+            return self._last_conn_status
+
+        unauthorized_serial: Optional[str] = None
+        for line in out.splitlines()[1:]:
+            parts = line.strip().split()
+            if len(parts) < 2:
+                continue
+            serial, state = parts[0], parts[1]
+            if state == "device":
+                self._connected_serial = serial
+                self._last_conn_status = ("connected", serial)
+                return self._last_conn_status
+            if state == "unauthorized" and unauthorized_serial is None:
+                unauthorized_serial = serial
+
+        self._connected_serial = None
+        if unauthorized_serial is not None:
+            self._last_conn_status = ("unauthorized", unauthorized_serial)
+        else:
+            self._last_conn_status = ("disconnected", None)
+        return self._last_conn_status
+
+    def has_connected_device(self) -> Optional[str]:
+        """Return first online ADB device serial or None."""
+        status, serial = self.get_connection_status()
+        return serial if status == "connected" else None
+
+    def get_device_model(self, serial: str) -> str:
+        """Return friendly phone model (e.g. 'Xiaomi 12 Lite') cached per serial."""
+        if serial in self._model_cache:
+            return self._model_cache[serial]
+        out = self._run(
+            ["-s", serial, "shell", "getprop ro.product.marketname; echo '|'; getprop ro.product.model"],
+            timeout=1.5,
+        )
+        model = ""
+        if out and "|" in out:
+            market, raw_model = out.split("|", 1)
+            model = market.strip() or raw_model.strip()
+        elif out:
+            model = out.strip()
+        if model:
+            self._model_cache[serial] = model
+        return model
+
+    def get_current_track(self) -> Optional[TrackInfo]:
+        """Read active media session and exact uptime clock from connected Android device."""
+        serial = self.has_connected_device()
+        if not serial:
+            return None
+
+        cmd = f"cat /proc/uptime; echo {_SPLIT_MARKER}; dumpsys media_session"
+        out = self._run(["-s", serial, "shell", cmd], timeout=2.5)
+        if not out:
+            self._connected_serial = None
+            self._last_device_check = 0.0
+            return None
+
+        phone_uptime_ms: Optional[float] = None
+        dump_text = out
+        if _SPLIT_MARKER in out:
+            uptime_part, dump_text = out.split(_SPLIT_MARKER, 1)
+            tokens = uptime_part.strip().split()
+            if tokens:
+                try:
+                    phone_uptime_ms = float(tokens[0]) * 1000.0
+                except ValueError:
+                    phone_uptime_ms = None
+
+        label = self.get_device_model(serial) or "Celular (ADB)"
+        return self._parse_media_session_dump(
+            dump_text,
+            phone_uptime_ms=phone_uptime_ms,
+            source_label=label,
+        )
+
+    def _parse_media_session_dump(
+        self,
+        dump: str,
+        phone_uptime_ms: Optional[float] = None,
+        source_label: str = "Celular (ADB)",
+    ) -> Optional[TrackInfo]:
+        """Extract active session (state=3 playing or state=2 paused) from dumpsys."""
+        stack_idx = dump.find("Sessions Stack")
+        body = dump[stack_idx:] if stack_idx != -1 else dump
+
+        # Split by indented session headers (e.g. "    spotify-media-session com.spotify.music/... (userId=0)")
+        blocks = re.split(r"\n(?=\s{2,8}\S+\s+\S+\s+\(userId=\d+\))", body)
+
+        best_candidate: Optional[tuple[tuple[int, int], TrackInfo]] = None
+
+        for block in blocks:
+            state_match = _STATE_RE.search(block)
+            updated_ms = 0
+            if state_match:
+                state_num = int(state_match.group(1))
+                pos_ms = max(0, int(state_match.group(2)))
+                speed = float(state_match.group(3))
+                updated_ms = int(state_match.group(4))
+            else:
+                simple = _STATE_SIMPLE_RE.search(block)
+                if not simple:
+                    continue
+                state_num = int(simple.group(1))
+                pos_ms = 0
+                speed = 1.0 if state_num == 3 else 0.0
+
+            if state_num not in (2, 3):
+                continue
+
+            active_m = _ACTIVE_RE.search(block)
+            is_active = True if active_m is None else (active_m.group(1).lower() == "true")
+            if not is_active and state_num != 3:
+                continue
+
+            title = ""
+            artist = ""
+            album = ""
+
+            t_m = _TITLE_RE.search(block)
+            if t_m:
+                title = t_m.group(1).strip()
+            a_m = _ARTIST_RE.search(block)
+            if a_m:
+                artist = a_m.group(1).strip()
+            al_m = _ALBUM_RE.search(block)
+            if al_m:
+                album = al_m.group(1).strip()
+
+            # Android often summarizes metadata as: metadata: size=4, description=Title, Artist, Album
+            if not title:
+                meta_m = _META_SIZE_RE.search(block) or _DESC_RE.search(block)
+                if meta_m:
+                    desc = meta_m.group(1).strip()
+                    if desc and desc.lower() != "null":
+                        parts = [p.strip() for p in desc.split(",")]
+                        if len(parts) >= 2:
+                            title = parts[0]
+                            artist = parts[1]
+                            if len(parts) >= 3:
+                                album = parts[2]
+                        elif parts:
+                            title = parts[0]
+
+            if not title or title.lower() == "null":
+                continue
+
+            dur_m = _DURATION_RE.search(block)
+            duration_sec = int(dur_m.group(1)) / 1000.0 if dur_m else 0.0
+
+            live_pos_ms = float(pos_ms)
+            if state_num == 3 and updated_ms > 0 and phone_uptime_ms is not None:
+                delta_ms = phone_uptime_ms - float(updated_ms)
+                if 0.0 <= delta_ms <= 3_600_000.0:
+                    live_pos_ms += delta_ms * max(0.25, speed)
+
+            position_sec = max(0.0, live_pos_ms / 1000.0)
+            if duration_sec > 0:
+                position_sec = min(position_sec, duration_sec)
+
+            pb_state = PlaybackState.PLAYING if state_num == 3 else PlaybackState.PAUSED
+            track = TrackInfo(
+                title=title,
+                artist=artist if artist.lower() != "null" else "",
+                album=album if album.lower() != "null" else "",
+                duration_sec=duration_sec,
+                position_sec=position_sec,
+                playback_state=pb_state,
+                source=MediaSourceType.ADB,
+                source_label=source_label,
+                can_control=True,
+            )
+
+            score = (1 if pb_state == PlaybackState.PLAYING else 0, 1 if is_active else 0)
+            if best_candidate is None or score > best_candidate[0]:
+                best_candidate = (score, track)
+            if score == (1, 1):
+                break
+
+        return best_candidate[1] if best_candidate else None
+
+    def send_command(self, action: str) -> bool:
+        """Send media keyevent to the connected Android phone."""
+        serial = self.has_connected_device()
+        if not serial:
+            return False
+        key_map = {
+            "play_pause": "85",
+            "next": "87",
+            "prev": "88",
+        }
+        keycode = key_map.get(action)
+        if not keycode:
+            return False
+        res = self._run(["-s", serial, "shell", "input", "keyevent", keycode], timeout=2.0)
+        return res is not None

@@ -1,0 +1,339 @@
+"""Entrypoint for NusaMusic Notch."""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import sys
+import threading
+
+from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtWidgets import QApplication
+
+from src.config import load_config, save_config
+from src.media_controller import MediaController
+from src.models import (
+    LyricLine,
+    LyricsData,
+    MediaSourceType,
+    NotificationItem,
+    PlaybackState,
+    TrackInfo,
+)
+from src.sources.win_notifications import (
+    WindowsNotificationMonitor,
+    open_windows_dnd_settings,
+)
+from src.ui.adb_dialog import AdbConnectDialog
+from src.ui.floating_lyrics import FloatingLyricsWindow
+from src.ui.notch_window import NotchState, NusaNotchWindow
+from src.ui.tray import NusaTrayIcon
+from src.ui.update_dialog import UpdateDialog
+from src.utils.updater import check_for_updates
+
+
+class _StartupUpdateBridge(QObject):
+    """Marshals background startup update result safely to the Qt main thread."""
+
+    update_found = Signal(object)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="NusaMusic Notch")
+    parser.add_argument(
+        "--smoke-test",
+        action="store_true",
+        help="Run UI state transitions briefly and exit cleanly.",
+    )
+    args = parser.parse_args()
+
+    app = QApplication(sys.argv)
+    app.setQuitOnLastWindowClosed(False)
+    app.setApplicationName("NusaMusic Notch")
+
+    cfg = load_config()
+    notch = NusaNotchWindow(
+        clock_24h=cfg.clock_24h,
+        monitor_index=cfg.monitor_index,
+        pinned=cfg.pinned,
+        lyrics_offset=cfg.lyrics_offset_sec,
+        romanize_lyrics=cfg.romanize_lyrics,
+        auto_hide_minutes=cfg.auto_hide_minutes,
+        suppress_toasts=cfg.suppress_windows_toasts,
+    )
+    notch.set_source_mode(cfg.source_mode)
+
+    floating_lyrics = FloatingLyricsWindow(
+        x=cfg.floating_lyrics_x,
+        y=cfg.floating_lyrics_y,
+        w=cfg.floating_lyrics_w,
+        h=cfg.floating_lyrics_h,
+        opacity=cfg.floating_lyrics_opacity,
+        initial_offset=cfg.lyrics_offset_sec,
+        romanize_enabled=cfg.romanize_lyrics,
+    )
+
+    controller = MediaController(source_mode=cfg.source_mode)
+    notif_monitor = WindowsNotificationMonitor(
+        enabled=cfg.capture_notifications,
+        suppress_windows_toasts=cfg.suppress_windows_toasts,
+        clock_24h=cfg.clock_24h,
+    )
+
+    tray = NusaTrayIcon(
+        clock_24h=cfg.clock_24h,
+        source_mode=cfg.source_mode,
+        monitor_index=cfg.monitor_index,
+        pinned=cfg.pinned,
+        auto_hide_minutes=cfg.auto_hide_minutes,
+        capture_notifications=cfg.capture_notifications,
+        suppress_toasts=cfg.suppress_windows_toasts,
+        romanize_lyrics=cfg.romanize_lyrics,
+    )
+
+    # Wire media controller -> notch & floating lyrics
+    def on_track_changed(track: TrackInfo) -> None:
+        notch.set_track(track)
+        floating_lyrics.setTrack(track)
+
+    def on_position_updated(track: TrackInfo) -> None:
+        notch.update_position(track)
+        floating_lyrics.updatePosition(track.position_sec)
+
+    def on_lyrics_updated(lyrics: LyricsData) -> None:
+        notch.set_lyrics(lyrics)
+        floating_lyrics.setLyrics(lyrics)
+
+    controller.track_changed.connect(on_track_changed)
+    controller.position_updated.connect(on_position_updated)
+    controller.lyrics_updated.connect(on_lyrics_updated)
+    controller.cover_updated.connect(notch.set_cover_bytes)
+    controller.spectrum_updated.connect(notch.update_spectrum)
+    controller.status_changed.connect(notch.set_status_hint)
+    controller.phone_connected.connect(notch.on_phone_connected)
+
+    # Wire Windows notification monitor -> notch
+    notif_monitor.notification_arrived.connect(notch.show_notification_toast)
+    notif_monitor.notifications_updated.connect(notch.set_notifications)
+
+    notch.notifications_opened.connect(notif_monitor.mark_all_read)
+    notch.notification_dismissed.connect(notif_monitor.dismiss_notification)
+    notch.notifications_cleared.connect(notif_monitor.clear_all)
+
+    # Wire UI -> controller / config
+    notch.detect_requested.connect(controller.trigger_detect_now)
+    notch.playback_command.connect(controller.send_playback_command)
+
+    def on_pin_changed(pinned: bool) -> None:
+        cfg.pinned = pinned
+        notch.set_pinned(pinned)
+        tray.set_pinned_checked(pinned)
+        save_config(cfg)
+
+    def on_offset_changed(offset: float) -> None:
+        cfg.lyrics_offset_sec = offset
+        notch.set_lyrics_offset(offset)
+        floating_lyrics.setOffsetSeconds(offset)
+        save_config(cfg)
+
+    def on_romanize_toggled(enabled: bool) -> None:
+        cfg.romanize_lyrics = enabled
+        notch.set_romanize_enabled(enabled)
+        floating_lyrics.setRomanizeEnabled(enabled)
+        tray.set_romanize_checked(enabled)
+        save_config(cfg)
+
+    def on_source_mode_changed(mode: str) -> None:
+        cfg.source_mode = mode
+        notch.set_source_mode(mode)
+        controller.set_source_mode(mode)
+        save_config(cfg)
+
+    def on_clock_changed(is_24h: bool) -> None:
+        cfg.clock_24h = is_24h
+        notch.set_clock_24h(is_24h)
+        notif_monitor.set_clock_24h(is_24h)
+        save_config(cfg)
+
+    def on_monitor_changed(idx: int) -> None:
+        cfg.monitor_index = idx
+        notch.set_monitor_index(idx)
+        save_config(cfg)
+
+    def on_auto_hide_changed(minutes: int) -> None:
+        cfg.auto_hide_minutes = minutes
+        notch.set_auto_hide_minutes(minutes)
+        save_config(cfg)
+
+    def on_capture_notif_toggled(enabled: bool) -> None:
+        cfg.capture_notifications = enabled
+        notif_monitor.set_enabled(enabled)
+        save_config(cfg)
+
+    def on_suppress_toasts_toggled(enabled: bool) -> None:
+        cfg.suppress_windows_toasts = enabled
+        notif_monitor.set_suppress_windows_toasts(enabled)
+        notch.set_suppress_toasts_checked(enabled)
+        tray.set_suppress_toasts_checked(enabled)
+        save_config(cfg)
+
+    def on_floating_geom_changed(x: int, y: int, w: int, h: int, opacity: float) -> None:
+        cfg.floating_lyrics_x = x
+        cfg.floating_lyrics_y = y
+        cfg.floating_lyrics_w = w
+        cfg.floating_lyrics_h = h
+        cfg.floating_lyrics_opacity = opacity
+        save_config(cfg)
+
+    def open_floating_lyrics() -> None:
+        floating_lyrics.show()
+        floating_lyrics.raise_()
+
+    def toggle_floating_lyrics() -> None:
+        if floating_lyrics.isVisible():
+            floating_lyrics.hide()
+        else:
+            open_floating_lyrics()
+
+    def dock_lyrics_back() -> None:
+        notch.set_state(NotchState.LYRICS)
+
+    def toggle_visible() -> None:
+        if notch.isVisible():
+            notch.hide()
+        else:
+            notch.show()
+            notch.raise_()
+
+    def open_adb_dialog() -> None:
+        dlg = AdbConnectDialog(controller.adb_source, last_host=cfg.adb_last_host)
+        dlg.exec()
+        if dlg.last_host:
+            cfg.adb_last_host = dlg.last_host
+            save_config(cfg)
+
+    def shutdown() -> None:
+        controller.stop()
+        notif_monitor.stop()
+        floating_lyrics.hide()
+        tray.hide()
+        app.quit()
+
+    project_root = Path(__file__).resolve().parent.parent
+
+    def open_update_dialog() -> None:
+        dlg = UpdateDialog(project_root)
+        dlg.restart_app_requested.connect(shutdown)
+        dlg.exec()
+
+    update_bridge = _StartupUpdateBridge()
+
+    def on_startup_update_found(info) -> None:
+        if not info.has_update:
+            return
+        notif_monitor.inject_external_notification(
+            NotificationItem(
+                notif_id=-9999,
+                app_id="NusaMusicNotch.Update",
+                app_name="NusaMusic Notch",
+                app_color="#5CE1A6",
+                title=f"Actualización disponible: v{info.latest_version}",
+                body="Abre el menú de bandeja → Buscar actualizaciones para instalarla.",
+                timestamp_str="GitHub",
+                is_read=False,
+            )
+        )
+
+    update_bridge.update_found.connect(on_startup_update_found)
+
+    def start_silent_update_check() -> None:
+        threading.Thread(
+            target=lambda: update_bridge.update_found.emit(check_for_updates()),
+            daemon=True,
+        ).start()
+
+    notch.pin_changed.connect(on_pin_changed)
+    notch.lyrics_offset_changed.connect(on_offset_changed)
+    notch.romanize_toggled.connect(on_romanize_toggled)
+    notch.detach_lyrics_requested.connect(open_floating_lyrics)
+    notch.suppress_toasts_toggled.connect(on_suppress_toasts_toggled)
+    notch.open_dnd_requested.connect(open_windows_dnd_settings)
+
+    floating_lyrics.offset_changed.connect(on_offset_changed)
+    floating_lyrics.romanize_toggled.connect(on_romanize_toggled)
+    floating_lyrics.dock_requested.connect(dock_lyrics_back)
+    floating_lyrics.geometry_or_opacity_changed.connect(on_floating_geom_changed)
+
+    tray.toggle_visible_requested.connect(toggle_visible)
+    tray.floating_lyrics_requested.connect(toggle_floating_lyrics)
+    tray.romanize_toggled.connect(on_romanize_toggled)
+    tray.notifications_requested.connect(notch.open_notifications)
+    tray.detect_now_requested.connect(controller.trigger_detect_now)
+    tray.pin_toggled.connect(on_pin_changed)
+    tray.capture_notifications_toggled.connect(on_capture_notif_toggled)
+    tray.suppress_toasts_toggled.connect(on_suppress_toasts_toggled)
+    tray.open_dnd_requested.connect(open_windows_dnd_settings)
+    tray.auto_hide_changed.connect(on_auto_hide_changed)
+    tray.source_mode_changed.connect(on_source_mode_changed)
+    tray.clock_format_changed.connect(on_clock_changed)
+    tray.monitor_changed.connect(on_monitor_changed)
+    tray.adb_dialog_requested.connect(open_adb_dialog)
+    tray.check_updates_requested.connect(open_update_dialog)
+    tray.quit_requested.connect(shutdown)
+
+    notch.show()
+    tray.show()
+
+    if args.smoke_test:
+        demo_track = TrackInfo(
+            title="Smoke Test Track",
+            artist="Xiaomi 12 Lite",
+            duration_sec=180.0,
+            position_sec=12.0,
+            playback_state=PlaybackState.PLAYING,
+            source=MediaSourceType.ADB,
+            source_label="Xiaomi 12 Lite",
+            can_control=True,
+        )
+        demo_lyrics = LyricsData(
+            artist="Xiaomi 12 Lite",
+            title="Smoke Test Track",
+            synced_lines=[
+                LyricLine(0.0, "Primera línea de prueba"),
+                LyricLine(10.0, "Línea activa sincronizada"),
+                LyricLine(20.0, "Siguiente línea"),
+            ],
+            source="LRCLIB",
+        )
+        demo_notif = NotificationItem(
+            notif_id=1,
+            app_id="MSTeams",
+            app_name="Microsoft Teams",
+            app_color="#7B83EB",
+            title="Mensaje de prueba",
+            body="Notificación de prueba en el notch.",
+            timestamp_str="10:30 AM",
+        )
+        on_track_changed(demo_track)
+        on_lyrics_updated(demo_lyrics)
+        on_position_updated(demo_track)
+        notch.set_notifications([demo_notif], 1)
+
+        QTimer.singleShot(200, lambda: notch.set_state(NotchState.HIDDEN_STUB))
+        QTimer.singleShot(450, lambda: notch.show_notification_toast(demo_notif))
+        QTimer.singleShot(800, lambda: notch.set_state(NotchState.EXPANDED))
+        QTimer.singleShot(1100, lambda: notch.set_state(NotchState.LYRICS))
+        QTimer.singleShot(1400, open_floating_lyrics)
+        QTimer.singleShot(1750, lambda: notch.set_state(NotchState.NOTIFICATIONS))
+        QTimer.singleShot(2100, lambda: notch.set_state(NotchState.COLLAPSED))
+        QTimer.singleShot(2400, shutdown)
+    else:
+        controller.start()
+        notif_monitor.start()
+        QTimer.singleShot(6000, start_silent_update_check)
+
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

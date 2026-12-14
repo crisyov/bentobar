@@ -1,0 +1,956 @@
+"""Main NUSA-style Dynamic Island / Notch window with 60fps fluid animation, auto-hide, and notifications."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from enum import Enum
+import math
+import time
+from typing import Optional
+
+from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QCursor, QFont, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import (
+    QApplication,
+    QGraphicsOpacityEffect,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSlider,
+    QVBoxLayout,
+    QWidget,
+)
+
+from src.models import LyricsData, NotificationItem, PlaybackState, TrackInfo
+from src.ui.lyrics_widget import SyncedLyricsWidget
+from src.ui.notifications_widget import NotificationBannerWidget, NotificationCenterWidget
+from src.ui.widgets import (
+    EqualizerWidget,
+    MarqueeLabel,
+    NotchProgressBar,
+    NusaIconButton,
+    RoundedCoverLabel,
+)
+from src.utils.volume import SystemVolumeController
+
+_DAYS_ES = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"]
+_MONTHS_ES = [
+    "Ene", "Feb", "Mar", "Abr", "May", "Jun",
+    "Jul", "Ago", "Sep", "Oct", "Nov", "Dic",
+]
+
+
+class NotchState(str, Enum):
+    HIDDEN_STUB = "hidden_stub"
+    COLLAPSED = "collapsed"
+    NOTIFICATION_TOAST = "notification_toast"
+    EXPANDED = "expanded"
+    LYRICS = "lyrics"
+    NOTIFICATIONS = "notifications"
+
+
+def _fmt_mmss(seconds: float) -> str:
+    sec = max(0, int(seconds))
+    m, s = divmod(sec, 60)
+    return f"{m:02d}:{s:02d}"
+
+
+class NusaNotchWindow(QWidget):
+    """Frameless fixed-canvas NUSA notch with fluid 60fps animation, auto-hide, music, lyrics & notifications."""
+
+    detect_requested = Signal()
+    playback_command = Signal(str)
+    pin_changed = Signal(bool)
+    lyrics_offset_changed = Signal(float)
+    romanize_toggled = Signal(bool)
+    detach_lyrics_requested = Signal()
+    notifications_opened = Signal()
+    notification_dismissed = Signal(int)
+    notifications_cleared = Signal()
+    suppress_toasts_toggled = Signal(bool)
+    open_dnd_requested = Signal()
+
+    CANVAS_W = 540
+    CANVAS_H = 510
+
+    EAR_W = 14
+    STUB_W = 68
+    STUB_H = 8
+    COLLAPSED_IDLE_W = 192
+    COLLAPSED_ACTIVE_W = 254
+    COLLAPSED_H = 38
+    TOAST_W = 508
+    TOAST_H = 114
+    EXPANDED_W = 486
+    EXPANDED_H = 204
+    DRAWER_H = 476
+
+    def __init__(
+        self,
+        clock_24h: bool = False,
+        monitor_index: int = 0,
+        pinned: bool = False,
+        lyrics_offset: float = 0.0,
+        romanize_lyrics: bool = True,
+        auto_hide_minutes: int = 2,
+        suppress_toasts: bool = True,
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self._clock_24h = clock_24h
+        self._monitor_index = monitor_index
+        self._pinned = pinned
+        self._auto_hide_minutes = auto_hide_minutes
+        self._source_mode = "usb_pc"
+        self._state = NotchState.COLLAPSED
+        self._track = TrackInfo()
+        self._lyrics_open = False
+        self._volume_open = False
+        self._status_hint = ""
+        self._unread_count = 0
+        self._volume_ctrl = SystemVolumeController()
+
+        # Activity / auto-hide tracking
+        self._last_activity_mono = time.monotonic()
+        self._last_clock_hour = datetime.now().hour
+        self._cursor_inside = False
+
+        # 60fps fluid physics state
+        self._cur_w = float(self.COLLAPSED_IDLE_W)
+        self._cur_h = float(self.COLLAPSED_H)
+        self._cur_br = 17.0
+        self._cur_ear = 11.0
+        self._target_w = float(self.COLLAPSED_IDLE_W)
+        self._target_h = float(self.COLLAPSED_H)
+        self._target_br = 17.0
+        self._target_ear = 11.0
+        self._last_anim_mono = time.monotonic()
+
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.Tool
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self.setFixedSize(self.CANVAS_W, self.CANVAS_H)
+
+        self._build_ui(lyrics_offset, romanize_lyrics, suppress_toasts)
+        self._setup_timers()
+        self._place_fixed_canvas()
+        self._update_clock()
+        self._apply_state_immediate(NotchState.COLLAPSED)
+
+    def _build_ui(self, lyrics_offset: float, romanize_lyrics: bool, suppress_toasts: bool) -> None:
+        # Positioned dynamically inside the animated pill bounds
+        self._pill_host = QWidget(self)
+        self._pill_host.setStyleSheet("background: transparent;")
+        root = QVBoxLayout(self._pill_host)
+        root.setContentsMargins(14, 0, 14, 10)
+        root.setSpacing(0)
+
+        self._host_opacity = QGraphicsOpacityEffect(self._pill_host)
+        self._host_opacity.setOpacity(1.0)
+        self._pill_host.setGraphicsEffect(self._host_opacity)
+
+        # ---- 1. COLLAPSED BAR ----
+        self._collapsed_bar = QWidget(self._pill_host)
+        self._collapsed_bar.setFixedHeight(self.COLLAPSED_H)
+        cl = QHBoxLayout(self._collapsed_bar)
+        cl.setContentsMargins(2, 0, 2, 0)
+        cl.setSpacing(8)
+
+        self._mini_dot = QLabel(self._collapsed_bar)
+        self._mini_dot.setFixedSize(11, 11)
+        self._mini_dot.setStyleSheet(
+            "background-color: #253042; border: 2px solid #4880C8; border-radius: 5px;"
+        )
+
+        self._mini_cover = RoundedCoverLabel(radius=5, parent=self._collapsed_bar)
+        self._mini_cover.setFixedSize(21, 21)
+        self._mini_cover.hide()
+
+        self._mini_clock = QLabel("9:50 AM", self._collapsed_bar)
+        self._mini_clock.setStyleSheet(
+            "color: #FFFFFF; font-family: 'Segoe UI'; font-size: 14.5px; font-weight: 700;"
+        )
+        self._mini_clock.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        self._mini_eq = EqualizerWidget(self._collapsed_bar)
+        self._mini_eq.hide()
+
+        self._mini_unread_dot = QLabel(self._collapsed_bar)
+        self._mini_unread_dot.setFixedSize(7, 7)
+        self._mini_unread_dot.setStyleSheet("background-color: #FF5A5F; border-radius: 3px;")
+        self._mini_unread_dot.hide()
+
+        cl.addStretch(1)
+        cl.addWidget(self._mini_dot)
+        cl.addWidget(self._mini_cover)
+        cl.addWidget(self._mini_clock)
+        cl.addWidget(self._mini_eq)
+        cl.addWidget(self._mini_unread_dot)
+        cl.addStretch(1)
+        root.addWidget(self._collapsed_bar)
+
+        # ---- 2. MOMENTARY NOTIFICATION TOAST ----
+        self._toast_banner = NotificationBannerWidget(self._pill_host)
+        self._toast_banner.clicked.connect(self.open_notifications)
+        self._toast_banner.dismiss_clicked.connect(self._on_toast_dismissed)
+        self._toast_banner.hide()
+        root.addWidget(self._toast_banner)
+
+        # ---- 3. SHARED TOP CLOCK HEADER (for EXPANDED, LYRICS, NOTIFICATIONS) ----
+        self._header_bar = QWidget(self._pill_host)
+        self._header_bar.setFixedHeight(32)
+        hl = QHBoxLayout(self._header_bar)
+        hl.setContentsMargins(2, 8, 2, 0)
+        hl.setSpacing(6)
+
+        self._hdr_dot = QLabel(self._header_bar)
+        self._hdr_dot.setFixedSize(11, 11)
+        self._hdr_dot.setStyleSheet(
+            "background-color: #1B2838; border: 2px solid #4C88D0; border-radius: 5px;"
+        )
+
+        self._hdr_datetime = QLabel("", self._header_bar)
+        self._hdr_datetime.setStyleSheet(
+            "color: #ECECF3; font-family: 'Segoe UI'; font-size: 13px; font-weight: 600;"
+        )
+
+        self._source_badge = QLabel("", self._header_bar)
+        self._source_badge.setStyleSheet(
+            "background: rgba(255,255,255,0.09); color: #B8B8C6; "
+            "border-radius: 6px; padding: 2px 7px; font-size: 10.5px; font-weight: 600;"
+        )
+        self._source_badge.hide()
+
+        self._bell_btn = NusaIconButton("bell", size=26, parent=self._header_bar)
+        self._bell_btn.setToolTip("Ver notificaciones de Windows")
+        self._bell_btn.clicked.connect(self._toggle_notifications_panel)
+
+        self._detect_btn = NusaIconButton("detect", size=26, parent=self._header_bar)
+        self._detect_btn.setToolTip("Actualizar estado de música")
+        self._detect_btn.clicked.connect(self.detect_requested.emit)
+
+        self._pin_btn = NusaIconButton("pin", size=26, parent=self._header_bar)
+        self._pin_btn.setToolTip("Fijar notch abierto")
+        self._pin_btn.setActive(self._pinned)
+        self._pin_btn.clicked.connect(self._toggle_pin)
+
+        hl.addWidget(self._hdr_dot)
+        hl.addWidget(self._hdr_datetime)
+        hl.addStretch(1)
+        hl.addWidget(self._source_badge)
+        hl.addWidget(self._bell_btn)
+        hl.addWidget(self._detect_btn)
+        hl.addWidget(self._pin_btn)
+        self._header_bar.hide()
+        root.addWidget(self._header_bar)
+
+        # ---- 4. EXPANDED MUSIC PLAYER ----
+        self._player_body = QWidget(self._pill_host)
+        el = QVBoxLayout(self._player_body)
+        el.setContentsMargins(2, 8, 2, 0)
+        el.setSpacing(8)
+
+        mid_row = QHBoxLayout()
+        mid_row.setSpacing(14)
+
+        self._cover = RoundedCoverLabel(radius=14, parent=self._player_body)
+        self._cover.setFixedSize(72, 72)
+        mid_row.addWidget(self._cover)
+
+        meta_col = QVBoxLayout()
+        meta_col.setContentsMargins(0, 4, 0, 4)
+        meta_col.setSpacing(4)
+
+        self._title_lbl = MarqueeLabel(self._player_body)
+        self._title_lbl.setMinimumHeight(26)
+        self._title_lbl.setCustomFont(QFont("Segoe UI", 14.5, QFont.Weight.Bold))
+        self._title_lbl.setTextColor(QColor("#FFFFFF"))
+        self._title_lbl.setText("Sin reproducción")
+
+        self._artist_lbl = MarqueeLabel(self._player_body)
+        self._artist_lbl.setMinimumHeight(22)
+        self._artist_lbl.setCustomFont(QFont("Segoe UI", 11.5, QFont.Weight.Normal))
+        self._artist_lbl.setTextColor(QColor("#A8A8B6"))
+        self._artist_lbl.setText("Conecta tu celular por USB o reproduce música")
+
+        meta_col.addWidget(self._title_lbl)
+        meta_col.addWidget(self._artist_lbl)
+        meta_col.addStretch(1)
+        mid_row.addLayout(meta_col, 1)
+        el.addLayout(mid_row)
+
+        # Progress bar row
+        prog_row = QHBoxLayout()
+        prog_row.setSpacing(10)
+
+        time_style = "color: #888896; font-family: 'Segoe UI'; font-size: 12px; font-weight: 600;"
+        self._elapsed_lbl = QLabel("00:00", self._player_body)
+        self._elapsed_lbl.setStyleSheet(time_style)
+        self._elapsed_lbl.setFixedWidth(40)
+
+        self._progress_bar = NotchProgressBar(self._player_body)
+
+        self._rem_lbl = QLabel("-00:00", self._player_body)
+        self._rem_lbl.setStyleSheet(time_style)
+        self._rem_lbl.setFixedWidth(46)
+        self._rem_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+        prog_row.addWidget(self._elapsed_lbl)
+        prog_row.addWidget(self._progress_bar, 1)
+        prog_row.addWidget(self._rem_lbl)
+        el.addLayout(prog_row)
+
+        # Bottom controls row
+        ctrl_row = QHBoxLayout()
+        ctrl_row.setSpacing(6)
+
+        self._lyrics_btn = NusaIconButton("lyrics", size=30, parent=self._player_body)
+        self._lyrics_btn.setToolTip("Mostrar / ocultar letra sincronizada")
+        self._lyrics_btn.clicked.connect(self._toggle_lyrics)
+
+        self._prev_btn = NusaIconButton("prev", size=30, parent=self._player_body)
+        self._prev_btn.clicked.connect(lambda: self.playback_command.emit("prev"))
+
+        self._play_btn = NusaIconButton("play", size=32, parent=self._player_body)
+        self._play_btn.clicked.connect(lambda: self.playback_command.emit("play_pause"))
+
+        self._next_btn = NusaIconButton("next", size=30, parent=self._player_body)
+        self._next_btn.clicked.connect(lambda: self.playback_command.emit("next"))
+
+        self._detect_pill = QPushButton("Actualizar", self._player_body)
+        self._detect_pill.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._detect_pill.setFixedHeight(28)
+        self._detect_pill.setStyleSheet(
+            """
+            QPushButton {
+                background-color: rgba(255, 255, 255, 0.08);
+                color: #DCDCE6;
+                border: 1px solid rgba(255, 255, 255, 0.08);
+                border-radius: 14px;
+                padding: 0 14px;
+                font-family: 'Segoe UI';
+                font-size: 11.5px;
+                font-weight: 600;
+            }
+            QPushButton:hover {
+                background-color: rgba(255, 255, 255, 0.16);
+                color: #FFFFFF;
+            }
+            """
+        )
+        self._detect_pill.clicked.connect(self.detect_requested.emit)
+
+        self._vol_slider = QSlider(Qt.Orientation.Horizontal, self._player_body)
+        self._vol_slider.setRange(0, 100)
+        self._vol_slider.setFixedWidth(74)
+        self._vol_slider.setValue(int(self._volume_ctrl.get_volume() * 100))
+        self._vol_slider.setStyleSheet(
+            """
+            QSlider::groove:horizontal { height: 4px; background: #2A2A32; border-radius: 2px; }
+            QSlider::sub-page:horizontal { background: #ECECF1; border-radius: 2px; }
+            QSlider::handle:horizontal { background: #FFFFFF; width: 10px; height: 10px; margin: -3px 0; border-radius: 5px; }
+            """
+        )
+        self._vol_slider.valueChanged.connect(self._on_volume_slider_changed)
+        self._vol_slider.hide()
+
+        self._vol_btn = NusaIconButton("volume", size=30, parent=self._player_body)
+        self._vol_btn.setToolTip("Volumen (clic derecho para silenciar)")
+        self._vol_btn.clicked.connect(self._toggle_volume_slider)
+        self._vol_btn.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self._vol_btn.customContextMenuRequested.connect(self._toggle_mute)
+
+        ctrl_row.addWidget(self._lyrics_btn)
+        ctrl_row.addStretch(1)
+        ctrl_row.addWidget(self._prev_btn)
+        ctrl_row.addWidget(self._play_btn)
+        ctrl_row.addWidget(self._next_btn)
+        ctrl_row.addWidget(self._detect_pill)
+        ctrl_row.addStretch(1)
+        ctrl_row.addWidget(self._vol_slider)
+        ctrl_row.addWidget(self._vol_btn)
+        el.addLayout(ctrl_row)
+
+        self._player_body.hide()
+        root.addWidget(self._player_body)
+
+        # ---- 5. LYRICS DRAWER ----
+        self._lyrics_container = QWidget(self._pill_host)
+        ll = QVBoxLayout(self._lyrics_container)
+        ll.setContentsMargins(0, 6, 0, 0)
+        ll.setSpacing(4)
+
+        div_l = QWidget(self._lyrics_container)
+        div_l.setFixedHeight(1)
+        div_l.setStyleSheet("background-color: rgba(255, 255, 255, 0.09);")
+        ll.addWidget(div_l)
+
+        self._lyrics_widget = SyncedLyricsWidget(
+            lyrics_offset, romanize_enabled=romanize_lyrics, parent=self._lyrics_container
+        )
+        self._lyrics_widget.offset_changed.connect(self.lyrics_offset_changed.emit)
+        self._lyrics_widget.romanize_toggled.connect(self.romanize_toggled.emit)
+        self._lyrics_widget.detach_requested.connect(self._on_detach_lyrics)
+        ll.addWidget(self._lyrics_widget, 1)
+
+        self._lyrics_container.hide()
+        root.addWidget(self._lyrics_container, 1)
+
+        # ---- 6. NOTIFICATION CENTER LIST ----
+        self._notif_container = QWidget(self._pill_host)
+        nl = QVBoxLayout(self._notif_container)
+        nl.setContentsMargins(0, 6, 0, 0)
+        nl.setSpacing(4)
+
+        div_n = QWidget(self._notif_container)
+        div_n.setFixedHeight(1)
+        div_n.setStyleSheet("background-color: rgba(255, 255, 255, 0.09);")
+        nl.addWidget(div_n)
+
+        self._notif_center = NotificationCenterWidget(suppress_toasts, self._notif_container)
+        self._notif_center.dismiss_one.connect(self.notification_dismissed.emit)
+        self._notif_center.clear_all_requested.connect(self.notifications_cleared.emit)
+        self._notif_center.suppress_toggled.connect(self.suppress_toasts_toggled.emit)
+        self._notif_center.open_dnd_requested.connect(self.open_dnd_requested.emit)
+        nl.addWidget(self._notif_center, 1)
+
+        self._notif_container.hide()
+        root.addWidget(self._notif_container, 1)
+
+        self._sync_transport_visibility()
+
+    def _setup_timers(self) -> None:
+        self._clock_timer = QTimer(self)
+        self._clock_timer.setInterval(1000)
+        self._clock_timer.timeout.connect(self._update_clock)
+        self._clock_timer.start()
+
+        # 60fps physics interpolation timer
+        self._physics_timer = QTimer(self)
+        self._physics_timer.setInterval(16)
+        self._physics_timer.timeout.connect(self._tick_physics)
+
+        # Reliable cursor hit-test timer for smooth hover expand/collapse
+        self._cursor_timer = QTimer(self)
+        self._cursor_timer.setInterval(45)
+        self._cursor_timer.timeout.connect(self._poll_cursor_hover)
+        self._cursor_timer.start()
+
+        self._hover_expand_timer = QTimer(self)
+        self._hover_expand_timer.setSingleShot(True)
+        self._hover_expand_timer.setInterval(80)
+        self._hover_expand_timer.timeout.connect(self.expand)
+
+        self._hover_collapse_timer = QTimer(self)
+        self._hover_collapse_timer.setSingleShot(True)
+        self._hover_collapse_timer.setInterval(440)
+        self._hover_collapse_timer.timeout.connect(self._auto_collapse_if_allowed)
+
+        self._toast_hide_timer = QTimer(self)
+        self._toast_hide_timer.setSingleShot(True)
+        self._toast_hide_timer.setInterval(5500)
+        self._toast_hide_timer.timeout.connect(self._on_toast_timeout)
+
+    # ---- Public API ----
+
+    def set_clock_24h(self, is_24h: bool) -> None:
+        self._clock_24h = is_24h
+        self._update_clock()
+
+    def set_monitor_index(self, idx: int) -> None:
+        self._monitor_index = idx
+        self._place_fixed_canvas()
+
+    def set_auto_hide_minutes(self, minutes: int) -> None:
+        self._auto_hide_minutes = max(0, int(minutes))
+        self._mark_activity()
+        if self._auto_hide_minutes == 0 and self._state == NotchState.HIDDEN_STUB:
+            self.set_state(NotchState.COLLAPSED)
+
+    def set_source_mode(self, mode: str) -> None:
+        self._source_mode = mode
+        is_shazam = mode in ("auto", "bt_audio")
+        self._detect_btn.setToolTip(
+            "Detectar canción ahora" if is_shazam else "Actualizar estado de música"
+        )
+        self._detect_pill.setText("Detectar canción" if is_shazam else "Actualizar")
+
+    def set_pinned(self, pinned: bool) -> None:
+        self._pinned = pinned
+        self._pin_btn.setActive(pinned)
+        self._mark_activity()
+        if pinned and self._state == NotchState.HIDDEN_STUB:
+            self.set_state(NotchState.EXPANDED)
+        elif not pinned and not self._cursor_inside and self._state == NotchState.EXPANDED:
+            self._hover_collapse_timer.start()
+
+    def set_lyrics_offset(self, offset_sec: float) -> None:
+        self._lyrics_widget.setOffsetSeconds(offset_sec)
+
+    def set_romanize_enabled(self, enabled: bool) -> None:
+        self._lyrics_widget.setRomanizeEnabled(enabled)
+
+    def set_suppress_toasts_checked(self, checked: bool) -> None:
+        self._notif_center.setSuppressChecked(checked)
+
+    def on_phone_connected(self) -> None:
+        """Auto-wake notch from hidden stub when phone connects via USB."""
+        self._mark_activity()
+        if self._state == NotchState.HIDDEN_STUB:
+            self.set_state(NotchState.COLLAPSED)
+
+    def set_track(self, track: TrackInfo) -> None:
+        was_playing = self._has_active_track()
+        self._track = track
+        self._update_track_ui()
+        now_playing = self._has_active_track()
+        if now_playing:
+            self._mark_activity()
+            if self._state == NotchState.HIDDEN_STUB:
+                self.set_state(NotchState.COLLAPSED)
+        if self._state == NotchState.COLLAPSED and was_playing != now_playing:
+            self._set_targets_for_state(NotchState.COLLAPSED)
+
+    def update_position(self, track: TrackInfo) -> None:
+        self._track = track
+        self._update_progress_labels()
+        self._lyrics_widget.updatePosition(track.position_sec)
+
+    def set_cover_bytes(self, cover_bytes: bytes) -> None:
+        self._track.cover_bytes = cover_bytes
+        self._cover.setPixmapBytes(cover_bytes)
+        self._mini_cover.setPixmapBytes(cover_bytes)
+
+    def set_lyrics(self, lyrics: LyricsData) -> None:
+        self._lyrics_widget.setLyrics(lyrics)
+
+    def update_spectrum(self, bands: list[float], rms: float) -> None:
+        active = self._has_active_track() and self._track.playback_state == PlaybackState.PLAYING
+        self._mini_eq.setLevels(bands, active or rms > 0.0022)
+
+    def set_status_hint(self, text: str) -> None:
+        self._status_hint = text
+        if not self._has_active_track():
+            self._artist_lbl.setText(text or "Conecta tu celular por USB o reproduce música")
+        if self._source_mode in ("auto", "bt_audio"):
+            self._detect_pill.setText(text or "Detectar canción")
+        else:
+            self._detect_pill.setText("Actualizar")
+
+    def show_notification_toast(self, item: NotificationItem) -> None:
+        """Pop open a wide momentary banner when a Windows notification arrives."""
+        self._mark_activity()
+        self._toast_banner.setNotification(item)
+        # If user already has Expanded / Lyrics / Notifications open, only update badge
+        if self._state in (NotchState.EXPANDED, NotchState.LYRICS, NotchState.NOTIFICATIONS):
+            return
+        self.set_state(NotchState.NOTIFICATION_TOAST)
+        self._toast_hide_timer.start()
+
+    def set_notifications(self, items: list[NotificationItem], unread_count: int) -> None:
+        self._unread_count = unread_count
+        self._bell_btn.setBadgeCount(unread_count)
+        self._mini_unread_dot.setVisible(unread_count > 0)
+        self._notif_center.setNotifications(items)
+
+    def open_notifications(self) -> None:
+        self._toast_hide_timer.stop()
+        self._mark_activity()
+        self.set_state(NotchState.NOTIFICATIONS)
+        self.notifications_opened.emit()
+
+    def set_state(self, state: NotchState) -> None:
+        if state == NotchState.LYRICS:
+            self._lyrics_open = True
+        else:
+            self._lyrics_open = False
+        self._state = state
+        self._lyrics_btn.setActive(self._lyrics_open)
+        self._bell_btn.setActive(state == NotchState.NOTIFICATIONS)
+        self._update_visible_panels()
+        self._set_targets_for_state(state)
+
+    def expand(self) -> None:
+        self._mark_activity()
+        if self._state in (NotchState.HIDDEN_STUB, NotchState.COLLAPSED):
+            self.set_state(NotchState.EXPANDED)
+
+    def collapse(self) -> None:
+        self._toast_hide_timer.stop()
+        self._volume_open = False
+        self._vol_slider.hide()
+        self._mark_activity()
+        self.set_state(NotchState.COLLAPSED)
+
+    # ---- Internals ----
+
+    def _mark_activity(self) -> None:
+        self._last_activity_mono = time.monotonic()
+
+    def _has_active_track(self) -> bool:
+        return bool(self._track.title) and self._track.playback_state != PlaybackState.IDLE
+
+    def _target_screen_geometry(self) -> QRect:
+        screens = QApplication.screens()
+        if not screens:
+            return QRect(0, 0, 1920, 1080)
+        idx = max(0, min(self._monitor_index, len(screens) - 1))
+        return screens[idx].geometry()
+
+    def _place_fixed_canvas(self) -> None:
+        geo = self._target_screen_geometry()
+        x = geo.x() + (geo.width() - self.CANVAS_W) // 2
+        y = geo.y()
+        self.move(x, y)
+
+    def _target_metrics_for_state(self, state: NotchState) -> tuple[float, float, float, float]:
+        if state == NotchState.HIDDEN_STUB:
+            return (float(self.STUB_W), float(self.STUB_H), 4.0, 5.0)
+        if state == NotchState.COLLAPSED:
+            w = self.COLLAPSED_ACTIVE_W if self._has_active_track() else self.COLLAPSED_IDLE_W
+            return (float(w), float(self.COLLAPSED_H), 17.0, 11.0)
+        if state == NotchState.NOTIFICATION_TOAST:
+            return (float(self.TOAST_W), float(self.TOAST_H), 22.0, float(self.EAR_W))
+        if state in (NotchState.LYRICS, NotchState.NOTIFICATIONS):
+            return (float(self.EXPANDED_W), float(self.DRAWER_H), 26.0, float(self.EAR_W))
+        return (float(self.EXPANDED_W), float(self.EXPANDED_H), 24.0, float(self.EAR_W))
+
+    def _update_visible_panels(self) -> None:
+        s = self._state
+        is_stub = s == NotchState.HIDDEN_STUB
+        is_collapsed = s == NotchState.COLLAPSED
+        is_toast = s == NotchState.NOTIFICATION_TOAST
+        is_header = s in (NotchState.EXPANDED, NotchState.LYRICS, NotchState.NOTIFICATIONS)
+        is_player = s in (NotchState.EXPANDED, NotchState.LYRICS)
+
+        self._pill_host.setVisible(not is_stub)
+        self._collapsed_bar.setVisible(is_collapsed)
+        self._toast_banner.setVisible(is_toast)
+        self._header_bar.setVisible(is_header)
+        self._player_body.setVisible(is_player)
+        self._lyrics_container.setVisible(s == NotchState.LYRICS)
+        self._notif_container.setVisible(s == NotchState.NOTIFICATIONS)
+
+        active = self._has_active_track()
+        self._mini_dot.setVisible(not active)
+        self._mini_cover.setVisible(active)
+        self._mini_eq.setVisible(active)
+
+    def _apply_state_immediate(self, state: NotchState) -> None:
+        self._state = state
+        self._update_visible_panels()
+        w, h, br, ear = self._target_metrics_for_state(state)
+        self._cur_w, self._cur_h, self._cur_br, self._cur_ear = w, h, br, ear
+        self._target_w, self._target_h, self._target_br, self._target_ear = w, h, br, ear
+        self._sync_pill_host_rect()
+        self.update()
+
+    def _set_targets_for_state(self, state: NotchState) -> None:
+        self._target_w, self._target_h, self._target_br, self._target_ear = self._target_metrics_for_state(state)
+        self._last_anim_mono = time.monotonic()
+        if not self._physics_timer.isActive():
+            self._physics_timer.start()
+
+    def _tick_physics(self) -> None:
+        now = time.monotonic()
+        dt = min(0.05, max(0.004, now - self._last_anim_mono))
+        self._last_anim_mono = now
+
+        expanding = (self._target_w * self._target_h) > (self._cur_w * self._cur_h)
+        speed = 16.5 if expanding else 13.5
+        alpha = 1.0 - math.exp(-speed * dt)
+
+        self._cur_w += (self._target_w - self._cur_w) * alpha
+        self._cur_h += (self._target_h - self._cur_h) * alpha
+        self._cur_br += (self._target_br - self._cur_br) * alpha
+        self._cur_ear += (self._target_ear - self._cur_ear) * alpha
+
+        done = (
+            abs(self._target_w - self._cur_w) < 0.35
+            and abs(self._target_h - self._cur_h) < 0.35
+            and abs(self._target_br - self._cur_br) < 0.25
+        )
+        if done:
+            self._cur_w = self._target_w
+            self._cur_h = self._target_h
+            self._cur_br = self._target_br
+            self._cur_ear = self._target_ear
+            self._physics_timer.stop()
+
+        self._sync_pill_host_rect()
+        self.update()
+
+    def _sync_pill_host_rect(self) -> None:
+        w = int(round(self._cur_w))
+        h = int(round(self._cur_h))
+        ear = int(round(self._cur_ear))
+        left = (self.CANVAS_W - w) // 2 + ear
+        inner_w = max(20, w - 2 * ear)
+        self._pill_host.setGeometry(left, 0, inner_w, max(8, h))
+
+        # Smooth fade-in as the pill opens so text never looks squished mid-flight
+        if self._state == NotchState.HIDDEN_STUB:
+            self._host_opacity.setOpacity(0.0)
+        elif self._target_w > 0:
+            width_ratio = min(1.0, max(0.0, (self._cur_w - self.STUB_W) / max(1.0, self._target_w - self.STUB_W)))
+            height_ratio = min(1.0, max(0.0, self._cur_h / max(1.0, self._target_h)))
+            vis = min(width_ratio, height_ratio)
+            # Ramp smoothly between 45% and 95% completion
+            op = min(1.0, max(0.0, (vis - 0.35) / 0.55))
+            self._host_opacity.setOpacity(1.0 if vis >= 0.92 else op)
+
+    def _poll_cursor_hover(self) -> None:
+        if not self.isVisible():
+            return
+        local = self.mapFromGlobal(QCursor.pos())
+        w = self._cur_w
+        h = self._cur_h
+        left = (self.CANVAS_W - w) / 2.0
+        # Slight top-edge forgiveness in hidden stub so touching top-center wakes smoothly
+        hit_h = max(16.0, h) if self._state == NotchState.HIDDEN_STUB else h
+        inside = (left - 6.0 <= local.x() <= left + w + 6.0) and (0.0 <= local.y() <= hit_h + 4.0)
+
+        if inside and not self._cursor_inside:
+            self._cursor_inside = True
+            self._hover_collapse_timer.stop()
+            if self._state == NotchState.NOTIFICATION_TOAST:
+                self._toast_hide_timer.stop()
+            elif self._state in (NotchState.HIDDEN_STUB, NotchState.COLLAPSED):
+                self._hover_expand_timer.start()
+        elif not inside and self._cursor_inside:
+            self._cursor_inside = False
+            self._hover_expand_timer.stop()
+            if self._state == NotchState.NOTIFICATION_TOAST:
+                self._toast_hide_timer.start(2600)
+            elif self._state == NotchState.EXPANDED and not self._pinned:
+                self._hover_collapse_timer.start()
+
+    def _update_clock(self) -> None:
+        now = datetime.now()
+        if self._clock_24h:
+            time_str = now.strftime("%H:%M")
+        else:
+            hour = now.hour % 12 or 12
+            ampm = "AM" if now.hour < 12 else "PM"
+            time_str = f"{hour}:{now.minute:02d} {ampm}"
+
+        self._mini_clock.setText(time_str)
+        day_name = _DAYS_ES[now.weekday()]
+        month_name = _MONTHS_ES[now.month - 1]
+        self._hdr_datetime.setText(f"{day_name} {now.day} {month_name} {now.year}  {time_str}")
+
+        # Auto-wake from hidden stub when hour changes
+        if now.hour != self._last_clock_hour:
+            self._last_clock_hour = now.hour
+            if self._state == NotchState.HIDDEN_STUB:
+                self._mark_activity()
+                self.set_state(NotchState.COLLAPSED)
+
+        # Auto-hide into minimal stub after inactivity when no music is playing
+        if (
+            self._state == NotchState.COLLAPSED
+            and self._auto_hide_minutes > 0
+            and not self._has_active_track()
+            and not self._pinned
+            and not self._cursor_inside
+            and (time.monotonic() - self._last_activity_mono) >= (self._auto_hide_minutes * 60.0)
+        ):
+            self.set_state(NotchState.HIDDEN_STUB)
+
+    def _update_track_ui(self) -> None:
+        t = self._track
+        has_track = self._has_active_track()
+
+        if has_track:
+            self._title_lbl.setText(t.title)
+            self._artist_lbl.setText(t.artist or "Artista desconocido")
+            self._cover.setPixmapBytes(t.cover_bytes)
+            self._mini_cover.setPixmapBytes(t.cover_bytes)
+            self._source_badge.setText(t.source_label or "")
+            self._source_badge.setVisible(bool(t.source_label))
+            dot_color = "#5CE1A6" if t.playback_state == PlaybackState.PLAYING else "#E5B55C"
+            self._hdr_dot.setStyleSheet(
+                f"background-color: #10281E; border: 2px solid {dot_color}; border-radius: 5px;"
+            )
+            self._play_btn.setIconName(
+                "pause" if t.playback_state == PlaybackState.PLAYING else "play"
+            )
+        else:
+            self._title_lbl.setText("Sin reproducción")
+            self._artist_lbl.setText(self._status_hint or "Conecta tu celular por USB o reproduce música")
+            self._cover.setPixmapBytes(None)
+            self._mini_cover.setPixmapBytes(None)
+            self._source_badge.hide()
+            self._hdr_dot.setStyleSheet(
+                "background-color: #1B2838; border: 2px solid #4C88D0; border-radius: 5px;"
+            )
+            self._play_btn.setIconName("play")
+
+        self._sync_transport_visibility()
+        self._update_progress_labels()
+
+    def _sync_transport_visibility(self) -> None:
+        can_ctrl = self._track.can_control and self._has_active_track()
+        self._prev_btn.setVisible(can_ctrl)
+        self._play_btn.setVisible(can_ctrl)
+        self._next_btn.setVisible(can_ctrl)
+        self._detect_pill.setVisible(not can_ctrl)
+
+    def _update_progress_labels(self) -> None:
+        t = self._track
+        if not self._has_active_track() or t.track_key == "__listening__":
+            self._elapsed_lbl.setText("00:00")
+            self._rem_lbl.setText("-00:00")
+            self._progress_bar.setProgress(0.0)
+            return
+
+        pos = max(0.0, t.position_sec)
+        dur = max(0.0, t.duration_sec)
+        self._elapsed_lbl.setText(_fmt_mmss(pos))
+        if dur > 0:
+            rem = max(0.0, dur - pos)
+            self._rem_lbl.setText(f"-{_fmt_mmss(rem)}")
+            self._progress_bar.setProgress(pos / dur)
+        else:
+            self._rem_lbl.setText("--:--")
+            self._progress_bar.setProgress(0.0)
+
+    def _toggle_lyrics(self) -> None:
+        self._mark_activity()
+        if self._state == NotchState.LYRICS:
+            self.set_state(NotchState.EXPANDED)
+        else:
+            self.set_state(NotchState.LYRICS)
+
+    def _toggle_notifications_panel(self) -> None:
+        self._mark_activity()
+        if self._state == NotchState.NOTIFICATIONS:
+            self.set_state(NotchState.EXPANDED)
+        else:
+            self.open_notifications()
+
+    def _on_detach_lyrics(self) -> None:
+        self.detach_lyrics_requested.emit()
+        self.set_state(NotchState.EXPANDED)
+
+    def _on_toast_dismissed(self) -> None:
+        self._toast_hide_timer.stop()
+        self.set_state(NotchState.COLLAPSED)
+
+    def _on_toast_timeout(self) -> None:
+        if self._state == NotchState.NOTIFICATION_TOAST and not self._cursor_inside:
+            self.set_state(NotchState.COLLAPSED)
+
+    def _toggle_pin(self) -> None:
+        self._pinned = not self._pinned
+        self._pin_btn.setActive(self._pinned)
+        self._mark_activity()
+        self.pin_changed.emit(self._pinned)
+
+    def _toggle_volume_slider(self) -> None:
+        self._volume_open = not self._volume_open
+        if self._volume_open:
+            self._vol_slider.blockSignals(True)
+            self._vol_slider.setValue(int(self._volume_ctrl.get_volume() * 100))
+            self._vol_slider.blockSignals(False)
+            self._vol_btn.setIconName("muted" if self._volume_ctrl.is_muted() else "volume")
+        self._vol_slider.setVisible(self._volume_open)
+
+    def _on_volume_slider_changed(self, value: int) -> None:
+        self._volume_ctrl.set_volume(value / 100.0)
+        if value > 0 and self._volume_ctrl.is_muted():
+            self._volume_ctrl.set_muted(False)
+        self._vol_btn.setIconName("muted" if value == 0 else "volume")
+
+    def _toggle_mute(self, _pos) -> None:
+        muted = self._volume_ctrl.toggle_mute()
+        if muted is not None:
+            self._vol_btn.setIconName("muted" if muted else "volume")
+
+    def _auto_collapse_if_allowed(self) -> None:
+        if self._pinned or self._state in (NotchState.LYRICS, NotchState.NOTIFICATIONS) or self._cursor_inside:
+            return
+        self.collapse()
+
+    # ---- Mouse / Keyboard Events ----
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            pos = event.position()
+            left = (self.CANVAS_W - self._cur_w) / 2.0
+            if left <= pos.x() <= left + self._cur_w and pos.y() <= self._cur_h:
+                if self._state in (NotchState.HIDDEN_STUB, NotchState.COLLAPSED):
+                    self._hover_expand_timer.stop()
+                    self.expand()
+                    event.accept()
+                    return
+                if pos.y() <= 34:
+                    self.collapse()
+                    event.accept()
+                    return
+        super().mousePressEvent(event)
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key.Key_Escape and self._state not in (NotchState.COLLAPSED, NotchState.HIDDEN_STUB):
+            self.collapse()
+            return
+        super().keyPressEvent(event)
+
+    # ---- Signature NUSA Notch Painting ----
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        w = self._cur_w
+        h = self._cur_h
+        ear = self._cur_ear
+        br = min(self._cur_br, max(2.0, (h - 2.0) * 0.65))
+        left = (self.CANVAS_W - w) / 2.0
+        right = left + w
+
+        path = QPainterPath()
+        path.moveTo(left, 0.0)
+        if ear > 0.5:
+            path.quadTo(left + ear, 0.0, left + ear, min(ear, h * 0.6))
+        path.lineTo(left + ear, h - br)
+        path.quadTo(left + ear, h, left + ear + br, h)
+        path.lineTo(right - ear - br, h)
+        path.quadTo(right - ear, h, right - ear, h - br)
+        if ear > 0.5:
+            path.lineTo(right - ear, min(ear, h * 0.6))
+            path.quadTo(right - ear, 0.0, right, 0.0)
+        else:
+            path.lineTo(right, 0.0)
+        path.closeSubpath()
+
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor("#050507"))
+        painter.drawPath(path)
+
+        # Subtle edge highlight
+        border = QPainterPath()
+        start_y = min(ear, h * 0.6)
+        border.moveTo(left + ear + 0.5, start_y)
+        border.lineTo(left + ear + 0.5, h - br)
+        border.quadTo(left + ear + 0.5, h - 0.5, left + ear + br, h - 0.5)
+        border.lineTo(right - ear - br, h - 0.5)
+        border.quadTo(right - ear - 0.5, h - 0.5, right - ear - 0.5, h - br)
+        border.lineTo(right - ear - 0.5, start_y)
+        painter.setPen(QPen(QColor(255, 255, 255, 28 if self._state == NotchState.HIDDEN_STUB else 24), 1.0))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(border)
+
+        # Tiny glowing indicator line inside the hidden stub so user knows where to hover
+        if self._state == NotchState.HIDDEN_STUB or h <= 14.0:
+            pill_w = min(26.0, max(12.0, (w - 2 * ear) * 0.45))
+            px = (self.CANVAS_W - pill_w) / 2.0
+            py = max(2.0, h - 4.0)
+            ind_color = QColor("#FF5A5F") if self._unread_count > 0 else QColor(255, 255, 255, 115)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(ind_color)
+            painter.drawRoundedRect(QRectF(px, py, pill_w, 2.2), 1.1, 1.1)

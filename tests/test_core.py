@@ -1,0 +1,239 @@
+"""Core verification tests for NusaMusic Notch."""
+
+from __future__ import annotations
+
+import io
+import math
+import struct
+import sys
+import wave
+
+import numpy as np
+
+from src.lyrics.lrc_parser import find_active_line_index, parse_lrc
+from src.lyrics.lrclib_client import LrcLibClient, clean_track_title
+from src.lyrics.romanizer import romanize_line
+from src.models import NotificationItem
+from src.utils.updater import parse_version
+from src.sources.adb_source import AdbSource
+from src.sources.audio_recognizer import AudioLoopbackRecognizer
+from src.sources.smtc_source import SmtcSource, get_smtc_track_sync
+from src.sources.win_notifications import (
+    WindowsNotificationMonitor,
+    _UiaNotificationHandler,
+    extract_teams_notification_texts,
+    filetime_to_local_str,
+    friendly_app_info,
+    parse_toast_xml,
+)
+
+
+def test_lrc_parser_and_offset() -> None:
+    sample = """
+[ar:Test Artist]
+[ti:Test Song]
+[00:05.50]Line one
+[00:10.00][00:25.250]Chorus line
+[00:15.0]Line three
+"""
+    lines = parse_lrc(sample)
+    assert len(lines) == 4, f"Expected 4 lines, got {len(lines)}"
+    assert abs(lines[0].time_sec - 5.5) < 1e-6
+    assert abs(lines[2].time_sec - 15.0) < 1e-6
+    assert abs(lines[3].time_sec - 25.25) < 1e-6
+
+    assert find_active_line_index(lines, 4.0) == -1
+    assert find_active_line_index(lines, 6.0) == 0
+    assert find_active_line_index(lines, 11.0) == 1
+    assert find_active_line_index(lines, 9.6, offset_sec=0.5) == 1
+    print("[PASS] LRC parser & offset lookup")
+
+
+def test_lrclib_live_fetch() -> None:
+    assert clean_track_title("The Chain (2004 Remaster) [Official Audio]") == "The Chain"
+    client = LrcLibClient()
+    lyrics = client.fetch_lyrics("Fleetwood Mac", "The Chain")
+    assert lyrics.has_synced or lyrics.has_plain, f"Expected lyrics from LRCLIB, got: {lyrics.status_message}"
+    assert lyrics.duration_sec is not None and lyrics.duration_sec > 100
+    print(f"[PASS] LRCLIB live fetch: synced={len(lyrics.synced_lines)} lines, duration={lyrics.duration_sec}s")
+
+
+def test_wasapi_loopback_and_wav() -> None:
+    import pyaudiowpatch as pyaudio
+    from shazamio import Shazam
+
+    rec = AudioLoopbackRecognizer()
+    assert rec.available, "PyAudioWPatch or ShazamIO not available"
+
+    pa = pyaudio.PyAudio()
+    try:
+        loopback = rec._find_default_loopback(pa)
+        assert loopback is not None, "No WASAPI loopback device found"
+        print(
+            f"[PASS] WASAPI loopback found: {loopback['name']} "
+            f"({loopback['defaultSampleRate']} Hz, {loopback['maxInputChannels']} ch)"
+        )
+    finally:
+        pa.terminate()
+
+    # Build a 2-second 440Hz sine wave WAV in memory and verify Shazam instance creation
+    rate = 48000
+    t = np.linspace(0, 2.0, rate * 2, endpoint=False)
+    pcm = (np.sin(2 * math.pi * 440.0 * t) * 8000).astype(np.int16)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(rate)
+        wf.writeframes(pcm.tobytes())
+    wav_bytes = buf.getvalue()
+    assert len(wav_bytes) > 44
+    _ = Shazam()
+    print("[PASS] In-memory WAV creation & Shazam initialization")
+
+
+def test_smtc_query() -> None:
+    smtc = SmtcSource()
+    assert smtc.available, "WinRT SMTC not available"
+    track = get_smtc_track_sync(smtc)
+    print(f"[PASS] WinRT SMTC query executed (active track: {track.title if track else 'None'})")
+
+
+def test_adb_parser() -> None:
+    adb = AdbSource()
+    sample_dump = """
+Sessions Stack - have 1 sessions:
+  com.spotify.music media_session/123 (userId=0)
+    ownerPid=100, ownerUid=1000, userId=0
+    state=PlaybackState {state=3, position=45000, buffered position=0, speed=1.0, updated=12345}
+    metadata: size=3, description=Blinding Lights, The Weeknd, After Hours
+    METADATA_KEY_DURATION = 200040
+"""
+    parsed = adb._parse_media_session_dump(sample_dump, phone_uptime_ms=22345.0, source_label="Xiaomi 12 Lite")
+    assert parsed is not None
+    assert parsed.title == "Blinding Lights"
+    assert parsed.artist == "The Weeknd"
+    assert parsed.source_label == "Xiaomi 12 Lite"
+    assert abs(parsed.duration_sec - 200.04) < 0.01
+    # 45000ms + (22345 - 12345)ms = 55000ms = 55.0s
+    assert abs(parsed.position_sec - 55.0) < 0.01
+
+    xiaomi_dump = """
+  Sessions Stack - have 1 sessions:
+    spotify-media-session com.spotify.music/spotify-media-session (userId=0)
+      ownerPid=13060, ownerUid=10405, userId=0
+      package=com.spotify.music
+      active=true
+      state=PlaybackState {state=PLAYING(3), position=1071, buffered position=0, speed=1.0, updated=51636729, actions=142259}
+      metadata: size=20, description=Forever Young, BLACKPINK, SQUARE UP
+"""
+    xp = adb._parse_media_session_dump(xiaomi_dump, phone_uptime_ms=51784860.0, source_label="Xiaomi 12 Lite")
+    assert xp is not None
+    assert xp.title == "Forever Young"
+    assert xp.artist == "BLACKPINK"
+    assert xp.album == "SQUARE UP"
+    assert xp.playback_state.value == "playing"
+    # 1.071s + (51784.86 - 51636.729)s = 149.202s
+    assert abs(xp.position_sec - 149.202) < 0.05
+    print("[PASS] ADB media_session parser + Android 13/14 Xiaomi format")
+
+
+def test_cover_art_metadata_fetch() -> None:
+    client = LrcLibClient(timeout_sec=10.0)
+    cover = client.fetch_cover_by_metadata("Fleetwood Mac", "The Chain", "Rumours")
+    if cover is None:
+        print("[WARN] MusicBrainz / Cover Art Archive timed out or unavailable right now")
+        return
+    assert len(cover) > 1000, "Expected JPEG/PNG cover bytes from Cover Art Archive"
+    print(f"[PASS] MusicBrainz + Cover Art Archive fetch ({len(cover)} bytes)")
+
+
+def test_windows_notifications_parser() -> None:
+    xml_payload = """<toast><visual><binding template="ToastGeneric"><text>Juan Pérez</text><text>¿Revisamos el ticket?</text></binding></visual></toast>"""
+    title, body, _ = parse_toast_xml(xml_payload)
+    assert title == "Juan Pérez"
+    assert body == "¿Revisamos el ticket?"
+
+    app_name, color = friendly_app_info("MSTeams_8wekyb3d8bbwe!MSTeams")
+    assert app_name == "Microsoft Teams"
+    assert color.startswith("#")
+
+    wa_name, _ = friendly_app_info("5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App")
+    assert wa_name == "WhatsApp"
+
+    t_str = filetime_to_local_str(134417394439058444, clock_24h=True)
+    assert ":" in t_str
+
+    mon = WindowsNotificationMonitor(enabled=True, suppress_windows_toasts=False)
+    if mon._db_path.exists():
+        mon._poll_once()
+        items, _ = mon.get_snapshot()
+        print(f"[PASS] Windows notifications parser + wpndatabase.db read ({len(items)} items)")
+    else:
+        print("[PASS] Windows notifications XML & app mapping parser")
+
+    # Teams UIA text filtering & external injection dedup
+    t_title, t_body = extract_teams_notification_texts(
+        ["Microsoft Teams", "María López", "Hola, ¿tienes un minuto?", "Responder", "Cerrar"]
+    )
+    assert t_title == "María López"
+    assert t_body == "Hola, ¿tienes un minuto?"
+
+    ext = NotificationItem(
+        notif_id=-1,
+        app_id="MSTeams",
+        app_name="Microsoft Teams",
+        app_color="#7B83EB",
+        title=t_title,
+        body=t_body,
+        timestamp_str="12:40 PM",
+    )
+    mon.inject_external_notification(ext)
+    mon.inject_external_notification(ext)  # duplicate ignored
+    snap_items, _ = mon.get_snapshot()
+    assert snap_items[0].title == "María López"
+
+    uia_handler = _UiaNotificationHandler()
+    assert uia_handler.init_com_uia()
+    scanned = uia_handler.scan_once(capture_enabled=True, suppress_toasts=False)
+    uia_handler.uninit_com()
+    assert isinstance(scanned, int)
+    print("[PASS] UIA Teams capture + multi-monitor toast handler OK")
+
+
+def test_romanizer() -> None:
+    jp = romanize_line("夜に駆ける")
+    assert "yoru" in jp and "kake" in jp, f"Unexpected JP romanization: {jp}"
+
+    jp_mix = romanize_line("きみと together!")
+    assert "kimi" in jp_mix and "together!" in jp_mix, f"Unexpected JP mixed: {jp_mix}"
+
+    kr = romanize_line("영원히")
+    assert kr.lower() == "yeongwonhi", f"Unexpected KR romanization: {kr}"
+
+    kr_mix = romanize_line("Forever Young, 영원히")
+    assert kr_mix == "Forever Young, yeongwonhi", f"Unexpected KR mixed: {kr_mix}"
+
+    assert romanize_line("Hello world") == ""
+    assert romanize_line("Hola mundo") == ""
+    print(f"[PASS] Offline romanizer (JP='{jp}', KR='{kr}')")
+
+
+def test_updater_version_parsing() -> None:
+    assert parse_version("v1.0.0") == (1, 0, 0)
+    assert parse_version("v1.2.10") > parse_version("1.2.2")
+    assert parse_version("2.0.0") > parse_version("v1.9.9")
+    print("[PASS] GitHub updater version parsing")
+
+
+if __name__ == "__main__":
+    test_lrc_parser_and_offset()
+    test_adb_parser()
+    test_wasapi_loopback_and_wav()
+    test_smtc_query()
+    test_windows_notifications_parser()
+    test_romanizer()
+    test_updater_version_parsing()
+    test_lrclib_live_fetch()
+    test_cover_art_metadata_fetch()
+    print("ALL_CORE_TESTS_PASSED")
