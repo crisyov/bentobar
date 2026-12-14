@@ -83,7 +83,7 @@ def main() -> int:
     if args.self_check:
         return _run_self_check(args.self_check_out)
 
-        app = QApplication(sys.argv)
+    app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName("BentoBar")
 
