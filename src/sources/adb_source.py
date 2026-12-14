@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import time
 from typing import Optional
 
@@ -29,7 +30,17 @@ _SPLIT_MARKER = "__NUSA_SPLIT__"
 
 
 def find_adb_executable() -> Optional[str]:
-    """Locate adb.exe on PATH or in common WinGet/Android SDK locations."""
+    """Locate adb.exe (bundled inside EXE first, then PATH / WinGet / Android SDK)."""
+    bundled_dirs: list[Path] = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        bundled_dirs.append(Path(meipass) / "tools" / "adb" / "adb.exe")
+    if getattr(sys, "frozen", False):
+        bundled_dirs.append(Path(sys.executable).resolve().parent / "tools" / "adb" / "adb.exe")
+    for b in bundled_dirs:
+        if b.exists():
+            return str(b)
+
     found = shutil.which("adb")
     if found:
         return found

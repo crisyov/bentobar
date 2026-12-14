@@ -29,6 +29,7 @@ from src.ui.floating_lyrics import FloatingLyricsWindow
 from src.ui.notch_window import NotchState, NusaNotchWindow
 from src.ui.tray import NusaTrayIcon
 from src.ui.update_dialog import UpdateDialog
+from src.utils.autostart import is_autostart_enabled, set_autostart_enabled
 from src.utils.updater import check_for_updates
 
 
@@ -38,6 +39,28 @@ class _StartupUpdateBridge(QObject):
     update_found = Signal(object)
 
 
+def _run_self_check(out_file: str = "") -> int:
+    """Verify bundled features (Romaji, ADB, UIA COM) inside source or frozen EXE."""
+    from src.lyrics.romanizer import romanize_line
+    from src.sources.adb_source import find_adb_executable
+    from src.sources.win_notifications import _UiaNotificationHandler
+
+    jp = romanize_line("夜に駆ける")
+    kr = romanize_line("영원히")
+    adb_path = find_adb_executable() or ""
+    uia = _UiaNotificationHandler()
+    uia_ok = uia.init_com_uia()
+    uia.uninit_com()
+
+    ok = ("yoru" in jp) and (kr.lower() == "yeongwonhi") and bool(adb_path) and uia_ok
+    report = f"SELF_CHECK_OK={ok}\nJP={jp}\nKR={kr}\nADB={adb_path}\nUIA={uia_ok}\n"
+    if out_file:
+        Path(out_file).write_text(report, encoding="utf-8")
+    else:
+        print(report)
+    return 0 if ok else 1
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="NusaMusic Notch")
     parser.add_argument(
@@ -45,7 +68,20 @@ def main() -> int:
         action="store_true",
         help="Run UI state transitions briefly and exit cleanly.",
     )
+    parser.add_argument(
+        "--self-check",
+        action="store_true",
+        help="Verify bundled dependencies (Romaji, ADB, UIA) and exit.",
+    )
+    parser.add_argument(
+        "--self-check-out",
+        default="",
+        help="Optional file path to write --self-check report.",
+    )
     args = parser.parse_args()
+
+    if args.self_check:
+        return _run_self_check(args.self_check_out)
 
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
@@ -89,6 +125,7 @@ def main() -> int:
         capture_notifications=cfg.capture_notifications,
         suppress_toasts=cfg.suppress_windows_toasts,
         romanize_lyrics=cfg.romanize_lyrics,
+        autostart_enabled=is_autostart_enabled(),
     )
 
     # Wire media controller -> notch & floating lyrics
@@ -219,7 +256,10 @@ def main() -> int:
         tray.hide()
         app.quit()
 
-    project_root = Path(__file__).resolve().parent.parent
+    project_root = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent
+
+    def on_autostart_toggled(enabled: bool) -> None:
+        set_autostart_enabled(enabled, project_root)
 
     def open_update_dialog() -> None:
         dlg = UpdateDialog(project_root)
@@ -278,6 +318,7 @@ def main() -> int:
     tray.clock_format_changed.connect(on_clock_changed)
     tray.monitor_changed.connect(on_monitor_changed)
     tray.adb_dialog_requested.connect(open_adb_dialog)
+    tray.autostart_toggled.connect(on_autostart_toggled)
     tray.check_updates_requested.connect(open_update_dialog)
     tray.quit_requested.connect(shutdown)
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sys
 import threading
 from typing import Optional
 
@@ -134,7 +135,8 @@ class UpdateDialog(QDialog):
             self._status_lbl.setStyleSheet("color: #5CE1A6; font-size: 12px; font-weight: 600;")
             self._status_lbl.setText(f"Nueva versión disponible: v{info.latest_version}")
             self._notes_box.setPlainText(info.release_notes or "Sin notas adicionales.")
-            self._install_btn.setEnabled(bool(info.zip_url))
+            can_install = bool(info.exe_url) if getattr(sys, "frozen", False) else bool(info.zip_url)
+            self._install_btn.setEnabled(can_install)
         else:
             self._status_lbl.setStyleSheet("color: #5CE1A6; font-size: 12px;")
             self._status_lbl.setText(f"Ya tienes la última versión (v{info.latest_version}).")

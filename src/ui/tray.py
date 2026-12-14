@@ -54,6 +54,7 @@ class NusaTrayIcon(QSystemTrayIcon):
     source_mode_changed = Signal(str)
     clock_format_changed = Signal(bool)
     monitor_changed = Signal(int)
+    autostart_toggled = Signal(bool)
     adb_dialog_requested = Signal()
     check_updates_requested = Signal()
     quit_requested = Signal()
@@ -68,6 +69,7 @@ class NusaTrayIcon(QSystemTrayIcon):
         capture_notifications: bool = True,
         suppress_toasts: bool = True,
         romanize_lyrics: bool = True,
+        autostart_enabled: bool = False,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(_create_tray_icon(), parent)
@@ -81,6 +83,7 @@ class NusaTrayIcon(QSystemTrayIcon):
             capture_notifications,
             suppress_toasts,
             romanize_lyrics,
+            autostart_enabled,
         )
         self.activated.connect(self._on_activated)
 
@@ -94,6 +97,7 @@ class NusaTrayIcon(QSystemTrayIcon):
         capture_notifications: bool,
         suppress_toasts: bool,
         romanize_lyrics: bool,
+        autostart_enabled: bool,
     ) -> None:
         menu = QMenu()
 
@@ -215,6 +219,12 @@ class NusaTrayIcon(QSystemTrayIcon):
             mon_menu.addAction(act)
 
         menu.addSeparator()
+
+        self._autostart_act = QAction("Iniciar con Windows", menu)
+        self._autostart_act.setCheckable(True)
+        self._autostart_act.setChecked(autostart_enabled)
+        self._autostart_act.toggled.connect(self.autostart_toggled.emit)
+        menu.addAction(self._autostart_act)
 
         upd_act = QAction(f"Buscar actualizaciones (v{__version__})...", menu)
         upd_act.triggered.connect(self.check_updates_requested.emit)

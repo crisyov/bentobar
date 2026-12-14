@@ -18,9 +18,21 @@ Un notch / isla dinámica al estilo **NUSA** para Windows 11 con animación flui
    - Muestra un **banner amplio momentáneo** arriba en el notch cuando llega una notificación y guarda el historial en un listado tipo celular accesible desde el ícono de **campana (🔔)**.
    - Incluye opción activa por defecto para **ocultar los popups de abajo a la derecha** de Windows (y acceso rápido a *No molestar* de Windows desde el mismo panel o la bandeja).
 
-## Cómo iniciar
+## Instalación en otros equipos (sin Python)
+
+Descarga desde [GitHub Releases](https://github.com/crisyov/nusa-music-notch/releases):
+- **`NusaMusicNotch-Setup-v1.1.0.exe`**: instalador para Windows 11 (sin requerir permisos de administrador, crea acceso directo e inicio automático opcional).
+- **`NusaMusicNotch.exe`**: versión portable de un solo archivo (incluye `adb.exe`, diccionarios de Romaji y auto-actualizador desde GitHub).
+
+## Cómo iniciar desde código fuente
 
 Haz doble clic en **`Iniciar_NusaMusic.vbs`** (en segundo plano sin consola) o en **`run.bat`**.
+
+## Compilar EXE e Instalador
+
+```powershell
+.\scripts\build_exe.ps1
+```
 
 ## Actualizaciones desde GitHub
 

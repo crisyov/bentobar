@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import os
 from pathlib import Path
 import sqlite3
+import tempfile
 import threading
 import time
 from typing import Callable, Optional
@@ -246,6 +247,9 @@ class _UiaNotificationHandler:
         except Exception:
             pass
         try:
+            gen_dir = Path(tempfile.gettempdir()) / "nusa_comtypes_gen"
+            gen_dir.mkdir(parents=True, exist_ok=True)
+            comtypes.client.gen_dir = str(gen_dir)
             self._uia_mod = comtypes.client.GetModule("UIAutomationCore.dll")
             self._uia = comtypes.client.CreateObject(
                 "{ff48dba4-60ef-4201-aa87-54103eef594e}",
