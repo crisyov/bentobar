@@ -1,9 +1,10 @@
-"""Configuration persistence for NusaMusic Notch."""
+"""Configuration persistence for BentoBar."""
 
 from __future__ import annotations
 
 import json
 import os
+import shutil
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -31,13 +32,21 @@ class AppConfig:
 
 
 def get_config_path() -> Path:
-    """Return the path to config.json in %APPDATA%\\NusaMusicNotch, falling back to project dir."""
+    """Return the path to config.json in %APPDATA%\\BentoBar, migrating legacy NusaMusicNotch."""
     appdata = os.environ.get("APPDATA")
     if appdata:
-        base = Path(appdata) / "NusaMusicNotch"
+        base = Path(appdata) / "BentoBar"
         try:
             base.mkdir(parents=True, exist_ok=True)
-            return base / "config.json"
+            cfg_file = base / "config.json"
+            if not cfg_file.exists():
+                legacy = Path(appdata) / "NusaMusicNotch" / "config.json"
+                if legacy.exists():
+                    try:
+                        shutil.copy2(legacy, cfg_file)
+                    except OSError:
+                        pass
+            return cfg_file
         except OSError:
             pass
     local_base = Path(__file__).resolve().parent.parent

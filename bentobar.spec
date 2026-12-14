@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec for standalone NusaMusicNotch.exe."""
+"""PyInstaller spec for standalone BentoBar.exe."""
 
 import os
 from pathlib import Path
@@ -108,7 +108,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name="NusaMusicNotch",
+    name="BentoBar",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

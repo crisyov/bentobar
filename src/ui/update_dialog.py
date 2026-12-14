@@ -45,7 +45,7 @@ class UpdateDialog(QDialog):
         self._progress_signal.connect(self._on_progress)
         self._install_done.connect(self._on_install_done)
 
-        self.setWindowTitle("Actualizaciones — NusaMusic Notch")
+        self.setWindowTitle("Actualizaciones — BentoBar")
         self.setFixedWidth(440)
         self.setStyleSheet(
             """

@@ -21,9 +21,11 @@ _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 _ALLOWED_ROOT_ITEMS = {
     "src",
     "tests",
+    "assets",
+    "scripts",
     "requirements.txt",
     "run.bat",
-    "Iniciar_NusaMusic.vbs",
+    "Iniciar_BentoBar.vbs",
     "README.md",
     ".gitignore",
 }
@@ -60,7 +62,7 @@ def check_for_updates(
     """Query GitHub Releases latest endpoint for newer versions."""
     url = f"https://api.github.com/repos/{repo}/releases/latest"
     headers = {
-        "User-Agent": f"NusaMusicNotch/{current_version}",
+        "User-Agent": f"BentoBar/{current_version}",
         "Accept": "application/vnd.github+json",
     }
     try:
@@ -128,13 +130,13 @@ def download_and_apply_update(
     if not info.zip_url:
         return False, "El release no contiene archivo descargable."
     if is_frozen and not info.exe_url:
-        return False, "El release no incluye el ejecutable NusaMusicNotch.exe. Descárgalo desde GitHub."
+        return False, "El release no incluye el ejecutable BentoBar.exe. Descárgalo desde GitHub."
 
-    tmp_dir = Path(tempfile.mkdtemp(prefix="nusa_update_"))
+    tmp_dir = Path(tempfile.mkdtemp(prefix="bentobar_update_"))
     try:
         report(f"Descargando v{info.latest_version}...")
         zip_path = tmp_dir / "release.zip"
-        headers = {"User-Agent": f"NusaMusicNotch/{info.current_version}"}
+        headers = {"User-Agent": f"BentoBar/{info.current_version}"}
         with httpx.Client(headers=headers, timeout=30.0, follow_redirects=True) as client:
             with client.stream("GET", info.zip_url) as resp:
                 if resp.status_code != 200:
@@ -190,8 +192,8 @@ def _update_frozen_exe(info: UpdateInfo, report: Callable[[str], None]) -> tuple
     try:
         report(f"Descargando ejecutable v{info.latest_version}...")
         tmp_dir = Path(tempfile.gettempdir())
-        new_exe = tmp_dir / "NusaMusicNotch_new.exe"
-        headers = {"User-Agent": f"NusaMusicNotch/{info.current_version}"}
+        new_exe = tmp_dir / "BentoBar_new.exe"
+        headers = {"User-Agent": f"BentoBar/{info.current_version}"}
         with httpx.Client(headers=headers, timeout=60.0, follow_redirects=True) as client:
             with client.stream("GET", info.exe_url) as resp:
                 if resp.status_code != 200:
@@ -201,7 +203,7 @@ def _update_frozen_exe(info: UpdateInfo, report: Callable[[str], None]) -> tuple
                         f.write(chunk)
 
         current_exe = Path(sys.executable).resolve()
-        bat_path = tmp_dir / "nusa_swap_update.bat"
+        bat_path = tmp_dir / "bentobar_swap_update.bat"
         bat_content = (
             "@echo off\r\n"
             "timeout /t 2 /nobreak >nul\r\n"

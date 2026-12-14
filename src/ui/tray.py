@@ -73,7 +73,7 @@ class NusaTrayIcon(QSystemTrayIcon):
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(_create_tray_icon(), parent)
-        self.setToolTip(f"NusaMusic Notch v{__version__} — Reloj, Música, Letras y Notificaciones")
+        self.setToolTip(f"BentoBar v{__version__} — Reloj, Música, Letras y Notificaciones")
         self._build_menu(
             clock_24h,
             source_mode,
@@ -101,7 +101,7 @@ class NusaTrayIcon(QSystemTrayIcon):
     ) -> None:
         menu = QMenu()
 
-        show_act = QAction("Mostrar / Ocultar Notch", menu)
+        show_act = QAction("Mostrar / Ocultar BentoBar", menu)
         show_act.triggered.connect(self.toggle_visible_requested.emit)
         menu.addAction(show_act)
 
@@ -123,7 +123,7 @@ class NusaTrayIcon(QSystemTrayIcon):
         detect_act.triggered.connect(self.detect_now_requested.emit)
         menu.addAction(detect_act)
 
-        self._pin_act = QAction("Fijar notch abierto", menu)
+        self._pin_act = QAction("Fijar BentoBar abierto", menu)
         self._pin_act.setCheckable(True)
         self._pin_act.setChecked(pinned)
         self._pin_act.toggled.connect(self.pin_toggled.emit)
@@ -133,7 +133,7 @@ class NusaTrayIcon(QSystemTrayIcon):
 
         # Notifications submenu
         notif_menu = menu.addMenu("Notificaciones de Windows")
-        self._cap_act = QAction("Mostrar notificaciones en el Notch", notif_menu)
+        self._cap_act = QAction("Mostrar notificaciones en BentoBar", notif_menu)
         self._cap_act.setCheckable(True)
         self._cap_act.setChecked(capture_notifications)
         self._cap_act.toggled.connect(self.capture_notifications_toggled.emit)

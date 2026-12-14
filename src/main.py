@@ -62,7 +62,7 @@ def _run_self_check(out_file: str = "") -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="NusaMusic Notch")
+    parser = argparse.ArgumentParser(description="BentoBar")
     parser.add_argument(
         "--smoke-test",
         action="store_true",
@@ -83,9 +83,9 @@ def main() -> int:
     if args.self_check:
         return _run_self_check(args.self_check_out)
 
-    app = QApplication(sys.argv)
+        app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
-    app.setApplicationName("NusaMusic Notch")
+    app.setApplicationName("BentoBar")
 
     cfg = load_config()
     notch = NusaNotchWindow(
@@ -274,8 +274,8 @@ def main() -> int:
         notif_monitor.inject_external_notification(
             NotificationItem(
                 notif_id=-9999,
-                app_id="NusaMusicNotch.Update",
-                app_name="NusaMusic Notch",
+                app_id="BentoBar.Update",
+                app_name="BentoBar",
                 app_color="#5CE1A6",
                 title=f"Actualización disponible: v{info.latest_version}",
                 body="Abre el menú de bandeja → Buscar actualizaciones para instalarla.",

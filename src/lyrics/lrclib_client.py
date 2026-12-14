@@ -12,7 +12,7 @@ import httpx
 from src.lyrics.lrc_parser import parse_lrc
 from src.models import LyricsData
 
-USER_AGENT = "NusaMusicNotch/1.0 (https://github.com/local/nusa-music-notch)"
+USER_AGENT = "BentoBar/1.2 (https://github.com/crisyov/bentobar)"
 LRCLIB_BASE = "https://lrclib.net/api"
 
 _NOISE_PARENS_RE = re.compile(

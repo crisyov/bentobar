@@ -5,10 +5,10 @@ Set-Location $Root
 Write-Host "1. Generating app icon..."
 & "$Root\.venv\Scripts\python.exe" "$Root\scripts\generate_icon.py"
 
-Write-Host "2. Building standalone NusaMusicNotch.exe..."
-& "$Root\.venv\Scripts\pyinstaller.exe" --noconfirm --clean "$Root\nusa_music_notch.spec"
+Write-Host "2. Building standalone BentoBar.exe..."
+& "$Root\.venv\Scripts\pyinstaller.exe" --noconfirm --clean "$Root\bentobar.spec"
 
-$ExePath = "$Root\dist\NusaMusicNotch.exe"
+$ExePath = "$Root\dist\BentoBar.exe"
 if (-not (Test-Path $ExePath)) {
     throw "Build failed: $ExePath not found."
 }
@@ -23,5 +23,5 @@ $IsccCandidates = @(
 $Iscc = $IsccCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
 if ($Iscc) {
     Write-Host "3. Building Windows Installer with Inno Setup..."
-    & $Iscc "$Root\installer\NusaMusicNotch.iss"
+    & $Iscc "$Root\installer\BentoBar.iss"
 }
