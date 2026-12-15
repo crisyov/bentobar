@@ -74,6 +74,7 @@ class NusaNotchWindow(QWidget):
     notifications_cleared = Signal()
     suppress_toasts_toggled = Signal(bool)
     open_dnd_requested = Signal()
+    update_notification_clicked = Signal()
 
     CANVAS_W = 540
     CANVAS_H = 510
@@ -245,7 +246,7 @@ class NusaNotchWindow(QWidget):
 
         # ---- 2. MOMENTARY NOTIFICATION TOAST ----
         self._toast_banner = NotificationBannerWidget(self._pill_host)
-        self._toast_banner.clicked.connect(self.open_notifications)
+        self._toast_banner.clicked_item.connect(self._on_toast_clicked)
         self._toast_banner.dismiss_clicked.connect(self._on_toast_dismissed)
         self._toast_banner.hide()
         root.addWidget(self._toast_banner)
@@ -463,6 +464,7 @@ class NusaNotchWindow(QWidget):
 
         self._notif_center = NotificationCenterWidget(suppress_toasts, self._notif_container)
         self._notif_center.dismiss_one.connect(self.notification_dismissed.emit)
+        self._notif_center.notification_clicked.connect(self._on_notif_card_clicked)
         self._notif_center.clear_all_requested.connect(self.notifications_cleared.emit)
         self._notif_center.suppress_toggled.connect(self.suppress_toasts_toggled.emit)
         self._notif_center.open_dnd_requested.connect(self.open_dnd_requested.emit)
@@ -1063,6 +1065,19 @@ class NusaNotchWindow(QWidget):
     def _on_toast_dismissed(self) -> None:
         self._toast_hide_timer.stop()
         self.set_state(self._collapse_target_state())
+
+    def _on_toast_clicked(self, item: Optional[NotificationItem]) -> None:
+        self._toast_hide_timer.stop()
+        if item and item.app_id == "BentoBar.Update":
+            self.collapse()
+            self.update_notification_clicked.emit()
+            return
+        self.open_notifications()
+
+    def _on_notif_card_clicked(self, item: Optional[NotificationItem]) -> None:
+        if item and item.app_id == "BentoBar.Update":
+            self.collapse()
+            self.update_notification_clicked.emit()
 
     def _on_toast_timeout(self) -> None:
         if self._state == NotchState.NOTIFICATION_TOAST and not self._cursor_inside:

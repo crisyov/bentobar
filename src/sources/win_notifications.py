@@ -65,6 +65,7 @@ _APP_MAP: list[tuple[str, str, str]] = [
     ("telegram", "Telegram", "#2AABEE"),
     ("spotify", "Spotify", "#1DB954"),
     ("chrome", "Chrome", "#4285F4"),
+    ("microsoftedge", "Microsoft Edge", "#00A4EF"),
     ("msedge", "Microsoft Edge", "#00A4EF"),
     ("firefox", "Firefox", "#FF7139"),
     ("brave", "Brave", "#FB542B"),

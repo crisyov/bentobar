@@ -285,7 +285,7 @@ def main() -> int:
                 app_name="BentoBar",
                 app_color="#5CE1A6",
                 title=f"Actualización disponible: v{info.latest_version}",
-                body="Abre el menú de bandeja → Buscar actualizaciones para instalarla.",
+                body="Haz clic aquí para ver las novedades e instalarla.",
                 timestamp_str="GitHub",
                 is_read=False,
             )
@@ -305,6 +305,7 @@ def main() -> int:
     notch.detach_lyrics_requested.connect(open_floating_lyrics)
     notch.suppress_toasts_toggled.connect(on_suppress_toasts_toggled)
     notch.open_dnd_requested.connect(open_windows_dnd_settings)
+    notch.update_notification_clicked.connect(open_update_dialog)
 
     floating_lyrics.offset_changed.connect(on_offset_changed)
     floating_lyrics.romanize_toggled.connect(on_romanize_toggled)

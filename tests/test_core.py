@@ -166,6 +166,10 @@ def test_windows_notifications_parser() -> None:
     assert ls_name == "Lightshot"
     assert ls_color == "#A855F7"
 
+    edge_name, edge_color = friendly_app_info("Microsoft.MicrosoftEdge.Stable_8wekyb3d8bbwe!App")
+    assert edge_name == "Microsoft Edge"
+    assert edge_color == "#00A4EF"
+
     generic_name, _ = friendly_app_info("NotifyIconGeneratedAumid", "AppPrueba")
     assert generic_name == "AppPrueba"
 

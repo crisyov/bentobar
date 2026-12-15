@@ -24,10 +24,12 @@ class NotificationBannerWidget(QWidget):
     """Wide momentary banner displayed inside the notch when a Windows notification arrives."""
 
     clicked = Signal()
+    clicked_item = Signal(object)
     dismiss_clicked = Signal()
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
+        self._current_item: Optional[NotificationItem] = None
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -94,6 +96,7 @@ class NotificationBannerWidget(QWidget):
         root.addLayout(body_row)
 
     def setNotification(self, item: NotificationItem) -> None:
+        self._current_item = item
         self._app_icon.setApp(item.app_name, item.app_color, item.app_id)
         self._app_lbl.setText(item.app_name)
         self._time_lbl.setText(item.timestamp_str)
@@ -121,6 +124,7 @@ class NotificationBannerWidget(QWidget):
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked_item.emit(self._current_item)
             self.clicked.emit()
             event.accept()
             return
@@ -131,20 +135,28 @@ class _NotificationCard(QFrame):
     """Single card inside the phone-style Notification Center."""
 
     dismissed = Signal(int)
+    clicked = Signal(object)
 
     def __init__(self, item: NotificationItem, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self._notif_id = item.notif_id
+        self._item = item
+        is_update_card = item.app_id == "BentoBar.Update"
+        if is_update_card:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+            border_rgba = "rgba(92, 225, 166, 0.38)"
+        else:
+            border_rgba = "rgba(255, 255, 255, 0.07)"
         self.setStyleSheet(
-            """
-            QFrame {
+            f"""
+            QFrame {{
                 background-color: rgba(255, 255, 255, 0.06);
-                border: 1px solid rgba(255, 255, 255, 0.07);
+                border: 1px solid {border_rgba};
                 border-radius: 12px;
-            }
-            QFrame:hover {
-                background-color: rgba(255, 255, 255, 0.10);
-            }
+            }}
+            QFrame:hover {{
+                background-color: rgba(255, 255, 255, 0.11);
+            }}
             """
         )
 
@@ -196,11 +208,19 @@ class _NotificationCard(QFrame):
                 body_lbl.setStyleSheet("color: #B8B8C4; font-size: 12px; border: none; background: transparent;")
                 layout.addWidget(body_lbl)
 
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit(self._item)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
 
 class NotificationCenterWidget(QWidget):
     """Phone-style scrollable list of recent Windows notifications."""
 
     dismiss_one = Signal(int)
+    notification_clicked = Signal(object)
     clear_all_requested = Signal()
     suppress_toggled = Signal(bool)
     open_dnd_requested = Signal()
@@ -312,4 +332,5 @@ class NotificationCenterWidget(QWidget):
         for idx, item in enumerate(items):
             card = _NotificationCard(item, self._list_host)
             card.dismissed.connect(self.dismiss_one.emit)
+            card.clicked.connect(self.notification_clicked.emit)
             self._list_layout.insertWidget(idx, card)

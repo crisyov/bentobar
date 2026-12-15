@@ -206,8 +206,12 @@ def _update_frozen_exe(info: UpdateInfo, report: Callable[[str], None]) -> tuple
         bat_path = tmp_dir / "bentobar_swap_update.bat"
         bat_content = (
             "@echo off\r\n"
-            "timeout /t 2 /nobreak >nul\r\n"
-            f'move /y "{new_exe}" "{current_exe}" >nul\r\n'
+            "for /l %%i in (1,1,15) do (\r\n"
+            f'  move /y "{new_exe}" "{current_exe}" >nul 2>&1\r\n'
+            f'  if not exist "{new_exe}" goto :launch\r\n'
+            "  ping -n 2 127.0.0.1 >nul\r\n"
+            ")\r\n"
+            ":launch\r\n"
             f'start "" "{current_exe}"\r\n'
             'del "%~f0"\r\n'
         )

@@ -14,12 +14,14 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QSizePolicy,
     QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
 from src import GITHUB_REPO, __version__
+from src.ui.tray import _create_tray_icon
 from src.utils.updater import (
     UpdateInfo,
     check_for_updates,
@@ -46,19 +48,21 @@ class UpdateDialog(QDialog):
         self._install_done.connect(self._on_install_done)
 
         self.setWindowTitle("Actualizaciones — BentoBar")
-        self.setFixedWidth(440)
+        self.setWindowIcon(_create_tray_icon())
+        self.setMinimumWidth(560)
+        self.resize(580, 350)
         self.setStyleSheet(
             """
             QDialog { background-color: #111115; color: #F2F2F7; font-family: 'Segoe UI'; }
-            QLabel { color: #D4D4DC; font-size: 12px; }
+            QLabel { color: #D4D4DC; font-size: 12.5px; }
             QTextEdit {
                 background-color: #18181E; color: #D4D4DC;
                 border: 1px solid #2A2A34; border-radius: 8px;
-                padding: 8px; font-size: 11.5px;
+                padding: 10px; font-size: 12px;
             }
             QPushButton {
                 background-color: #25252D; color: #FFFFFF;
-                border: none; border-radius: 8px; padding: 7px 14px; font-size: 12px;
+                border: none; border-radius: 8px; padding: 8px 14px; font-size: 12px;
             }
             QPushButton:hover { background-color: #32323D; }
             QPushButton:disabled { background-color: #1B1B22; color: #666674; }
@@ -82,9 +86,9 @@ class UpdateDialog(QDialog):
 
         self._notes_box = QTextEdit(self)
         self._notes_box.setReadOnly(True)
-        self._notes_box.setFixedHeight(140)
+        self._notes_box.setMinimumHeight(170)
         self._notes_box.setPlaceholderText("Notas de la versión...")
-        layout.addWidget(self._notes_box)
+        layout.addWidget(self._notes_box, 1)
 
         row = QHBoxLayout()
         row.setSpacing(8)
@@ -102,6 +106,11 @@ class UpdateDialog(QDialog):
 
         close_btn = QPushButton("Cerrar", self)
         close_btn.clicked.connect(self.accept)
+
+        for btn in (self._github_btn, self._recheck_btn, self._install_btn, close_btn):
+            btn.setMinimumHeight(34)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
 
         row.addWidget(self._github_btn)
         row.addWidget(self._recheck_btn)
