@@ -7,6 +7,7 @@ from ctypes import wintypes
 from datetime import datetime, timezone
 import os
 from pathlib import Path
+import re
 import sqlite3
 import tempfile
 import threading
@@ -57,6 +58,8 @@ _APP_MAP: list[tuple[str, str, str]] = [
     ("teams", "Microsoft Teams", "#7B83EB"),
     ("whatsapp", "WhatsApp", "#25D366"),
     ("outlook", "Outlook", "#2B88D8"),
+    ("mail", "Correo", "#2B88D8"),
+    ("lightshot", "Lightshot", "#A855F7"),
     ("slack", "Slack", "#E01E5A"),
     ("discord", "Discord", "#5865F2"),
     ("telegram", "Telegram", "#2AABEE"),
@@ -64,28 +67,71 @@ _APP_MAP: list[tuple[str, str, str]] = [
     ("chrome", "Chrome", "#4285F4"),
     ("msedge", "Microsoft Edge", "#00A4EF"),
     ("firefox", "Firefox", "#FF7139"),
+    ("brave", "Brave", "#FB542B"),
+    ("bentobar", "BentoBar", "#5CE1A6"),
     ("antigravity", "Antigravity", "#5CE1A6"),
+    ("snipping", "Recortes", "#38BDF8"),
+    ("screensketch", "Recortes", "#38BDF8"),
+    ("securityhealth", "Seguridad de Windows", "#60A5FA"),
     ("autoplay", "Dispositivo USB", "#F4C259"),
     ("windows.systemtoast", "Windows", "#60A5FA"),
 ]
 
+_GENERIC_AUMID_TOKENS = (
+    "notifyicongeneratedaumid",
+    "immersivecontrolpanel",
+    "shellexperience",
+    "windows.explorer",
+    "microsoft.windows.explorer",
+)
+_HASH_SUFFIX_RE = re.compile(r"_[a-z0-9]{10,}$", re.IGNORECASE)
+_GUID_RE = re.compile(r"^\{?[0-9a-f]{8}-[0-9a-f]{4}-", re.IGNORECASE)
 
-def friendly_app_info(primary_id: str) -> tuple[str, str]:
-    """Map an AUMID/PrimaryId to (friendly_name, hex_accent_color)."""
-    low = (primary_id or "").lower()
+
+def friendly_app_info(primary_id: str, title: str = "") -> tuple[str, str]:
+    """Map an AUMID/PrimaryId (and optional toast title) to (friendly_name, hex_accent_color)."""
+    low = (primary_id or "").lower().strip()
     for needle, name, color in _APP_MAP:
         if needle in low:
             return name, color
 
-    cleaned = (primary_id or "Notificación").strip()
+    is_generic = (
+        not low
+        or any(tok in low for tok in _GENERIC_AUMID_TOKENS)
+        or bool(_GUID_RE.match(low))
+    )
+    if is_generic:
+        t_clean = (title or "").strip()
+        t_low = t_clean.lower()
+        for needle, name, color in _APP_MAP:
+            if needle in t_low:
+                return name, color
+        if t_clean and len(t_clean) <= 26 and len(t_clean.split()) <= 3:
+            return t_clean, "#60A5FA"
+        return "Windows", "#60A5FA"
+
+    cleaned = (primary_id or "").strip()
     if "!" in cleaned:
-        cleaned = cleaned.split("!", 1)[0]
+        tail = cleaned.split("!", 1)[1].strip()
+        head = cleaned.split("!", 1)[0].strip()
+        cleaned = head if (not tail or tail.lower() in ("app", "default")) else tail
+    cleaned = _HASH_SUFFIX_RE.sub("", cleaned)
+    if "\\" in cleaned or "/" in cleaned:
+        cleaned = cleaned.replace("/", "\\").rsplit("\\", 1)[-1]
     if "." in cleaned:
-        parts = [p for p in cleaned.split(".") if p and p.lower() not in ("app", "electron", "com", "exe")]
+        parts = [
+            p
+            for p in cleaned.split(".")
+            if p and p.lower() not in ("app", "electron", "com", "org", "net", "exe", "desktop", "client")
+        ]
+        if len(parts) > 1 and (parts[0].isdigit() or len(parts[0]) >= 8):
+            parts = parts[1:]
         if parts:
             cleaned = parts[-1]
-    cleaned = cleaned.replace("_", " ").strip()[:24] or "Windows"
-    return cleaned.capitalize() if cleaned.islower() else cleaned, "#5CE1A6"
+    cleaned = _HASH_SUFFIX_RE.sub("", cleaned).replace("_", " ").strip()[:24]
+    if not cleaned:
+        return "Windows", "#60A5FA"
+    return (cleaned.capitalize() if cleaned.islower() else cleaned), "#5CE1A6"
 
 
 def filetime_to_local_str(filetime_val: int | float | None, clock_24h: bool = False) -> str:
@@ -619,7 +665,7 @@ class WindowsNotificationMonitor(QObject):
                     title, body, img = parse_toast_xml(payload)
                     if not title and not body:
                         continue
-                    app_name, app_color = friendly_app_info(primary_id)
+                    app_name, app_color = friendly_app_info(primary_id, title)
                     initial_items.append(
                         NotificationItem(
                             notif_id=int(nid),
@@ -668,7 +714,7 @@ class WindowsNotificationMonitor(QObject):
                 title, body, img = parse_toast_xml(payload)
                 if not title and not body:
                     continue
-                app_name, app_color = friendly_app_info(primary_id)
+                app_name, app_color = friendly_app_info(primary_id, title)
                 new_items.append(
                     NotificationItem(
                         notif_id=int(nid),

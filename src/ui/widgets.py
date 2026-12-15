@@ -14,7 +14,7 @@ from PySide6.QtGui import (
     QPen,
     QPixmap,
 )
-from PySide6.QtWidgets import QPushButton, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
 
 
 class MarqueeLabel(QWidget):
@@ -522,3 +522,216 @@ class NusaIconButton(QPushButton):
             painter.drawLine(QPointF(cx - 5.2, cy - 3.5), QPointF(cx + 5.2, cy - 3.5))
             painter.drawLine(QPointF(cx - 2.0, cy - 5.5), QPointF(cx + 2.0, cy - 5.5))
             painter.drawRoundedRect(QRectF(cx - 4.0, cy - 3.5, 8.0, 9.0), 1.5, 1.5)
+
+
+class AppIconBadge(QWidget):
+    """Vector-rendered app badge icon for notifications and unread counters."""
+
+    def __init__(self, size: int = 20, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._size = max(12, int(size))
+        self._app_name = "App"
+        self._app_id = ""
+        self._color = QColor("#5CE1A6")
+        self.setFixedSize(self._size, self._size)
+
+    def setApp(self, app_name: str, app_color: str = "#5CE1A6", app_id: str = "") -> None:
+        """Update app metadata and repaint the vector icon."""
+        self._app_name = (app_name or "App").strip() or "App"
+        self._app_id = (app_id or "").strip()
+        c = QColor(app_color)
+        self._color = c if c.isValid() else QColor("#5CE1A6")
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        s = float(self.width())
+        r = max(3.5, s * 0.28)
+        rect = QRectF(0.5, 0.5, s - 1.0, s - 1.0)
+
+        painter.setPen(QPen(QColor(255, 255, 255, 36), 0.9))
+        painter.setBrush(self._color)
+        painter.drawRoundedRect(rect, r, r)
+
+        key = f"{self._app_name} {self._app_id}".lower()
+        cx = s / 2.0
+        cy = s / 2.0
+        fg = QColor("#FFFFFF")
+
+        if "whatsapp" in key:
+            pen = QPen(fg, max(1.3, s * 0.10))
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            rad = s * 0.28
+            painter.drawEllipse(QPointF(cx + s * 0.02, cy - s * 0.02), rad, rad)
+            tail = QPainterPath()
+            tail.moveTo(cx - rad * 0.55, cy + rad * 0.55)
+            tail.lineTo(cx - rad * 1.05, cy + rad * 1.02)
+            tail.lineTo(cx - rad * 0.05, cy + rad * 0.88)
+            painter.drawPath(tail)
+        elif "teams" in key:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(fg)
+            painter.drawEllipse(QPointF(cx + s * 0.20, cy - s * 0.20), s * 0.08, s * 0.08)
+            pen = QPen(fg, max(1.6, s * 0.13))
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            painter.setPen(pen)
+            painter.drawLine(QPointF(cx - s * 0.24, cy - s * 0.16), QPointF(cx + s * 0.16, cy - s * 0.16))
+            painter.drawLine(QPointF(cx - s * 0.04, cy - s * 0.16), QPointF(cx - s * 0.04, cy + s * 0.24))
+        elif "outlook" in key or "correo" in key or "mail" in key:
+            pen = QPen(fg, max(1.2, s * 0.09))
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            ew = s * 0.56
+            eh = s * 0.40
+            ex = cx - ew / 2.0
+            ey = cy - eh / 2.0
+            painter.drawRoundedRect(QRectF(ex, ey, ew, eh), 1.6, 1.6)
+            painter.drawLine(QPointF(ex + 0.8, ey + 0.8), QPointF(cx, cy + eh * 0.12))
+            painter.drawLine(QPointF(cx, cy + eh * 0.12), QPointF(ex + ew - 0.8, ey + 0.8))
+        elif "lightshot" in key or "recorte" in key or "snip" in key:
+            pen = QPen(fg, max(1.3, s * 0.095))
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            painter.setPen(pen)
+            d = s * 0.25
+            painter.drawLine(QPointF(cx - d, cy - d * 0.35), QPointF(cx + d, cy - d * 0.35))
+            painter.drawLine(QPointF(cx - d * 0.35, cy - d), QPointF(cx - d * 0.35, cy + d))
+            painter.drawLine(QPointF(cx - d * 0.35, cy + d * 0.4), QPointF(cx + d, cy + d * 0.4))
+            painter.drawLine(QPointF(cx + d * 0.4, cy - d * 0.35), QPointF(cx + d * 0.4, cy + d))
+        elif "spotify" in key:
+            pen = QPen(fg, max(1.3, s * 0.10))
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            for idx, dy in enumerate((-s * 0.12, s * 0.02, s * 0.16)):
+                half = s * (0.24 - idx * 0.04)
+                arc = QPainterPath()
+                arc.moveTo(cx - half, cy + dy)
+                arc.quadTo(cx, cy + dy - s * 0.10, cx + half, cy + dy)
+                painter.drawPath(arc)
+        elif "telegram" in key:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(fg)
+            tri = QPainterPath()
+            tri.moveTo(cx + s * 0.27, cy - s * 0.22)
+            tri.lineTo(cx - s * 0.26, cy - s * 0.02)
+            tri.lineTo(cx - s * 0.03, cy + s * 0.08)
+            tri.lineTo(cx + s * 0.10, cy + s * 0.24)
+            tri.closeSubpath()
+            painter.drawPath(tri)
+        elif "discord" in key:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(fg)
+            visor = QRectF(cx - s * 0.27, cy - s * 0.18, s * 0.54, s * 0.36)
+            painter.drawRoundedRect(visor, s * 0.14, s * 0.14)
+            painter.setBrush(self._color)
+            painter.drawEllipse(QPointF(cx - s * 0.11, cy), s * 0.06, s * 0.06)
+            painter.drawEllipse(QPointF(cx + s * 0.11, cy), s * 0.06, s * 0.06)
+        elif any(b in key for b in ("edge", "chrome", "firefox", "brave")):
+            pen = QPen(fg, max(1.2, s * 0.095))
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            rad = s * 0.26
+            painter.drawEllipse(QPointF(cx, cy), rad, rad)
+            painter.drawLine(QPointF(cx - rad, cy), QPointF(cx + rad, cy))
+            painter.drawEllipse(QPointF(cx, cy), rad * 0.48, rad)
+        elif "bentobar" in key:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(fg)
+            painter.drawEllipse(QPointF(cx - s * 0.06, cy + s * 0.17), s * 0.11, s * 0.085)
+            pen = QPen(fg, max(1.4, s * 0.10))
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            painter.setPen(pen)
+            painter.drawLine(QPointF(cx + s * 0.03, cy + s * 0.16), QPointF(cx + s * 0.03, cy - s * 0.22))
+            painter.drawLine(QPointF(cx + s * 0.03, cy - s * 0.22), QPointF(cx + s * 0.20, cy - s * 0.14))
+        elif "windows" in key or "usb" in key:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(fg)
+            cell = s * 0.20
+            gap = s * 0.07
+            ox = cx - cell - gap / 2.0
+            oy = cy - cell - gap / 2.0
+            for gx in (0, 1):
+                for gy in (0, 1):
+                    painter.drawRoundedRect(
+                        QRectF(ox + gx * (cell + gap), oy + gy * (cell + gap), cell, cell),
+                        0.8,
+                        0.8,
+                    )
+        else:
+            initial = self._app_name[0].upper()
+            font = QFont("Segoe UI", max(7, int(round(s * 0.48))), QFont.Weight.Bold)
+            painter.setFont(font)
+            painter.setPen(fg)
+            painter.drawText(QRectF(0, 0, s, s), Qt.AlignmentFlag.AlignCenter, initial)
+
+
+class UnreadNotifPill(QWidget):
+    """Compact pill in the collapsed notch showing unread app icon + count."""
+
+    clicked = Signal()
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._bg_rgba = "rgba(255, 90, 95, 0.24)"
+        self._border_rgba = "rgba(255, 90, 95, 0.55)"
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedHeight(22)
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(3, 2, 6, 2)
+        lay.setSpacing(4)
+
+        self._icon = AppIconBadge(size=16, parent=self)
+        self._count_lbl = QLabel("0", self)
+        self._count_lbl.setStyleSheet(
+            "color: #FFFFFF; font-family: 'Segoe UI'; font-size: 11.5px; "
+            "font-weight: 700; background: transparent; border: none;"
+        )
+
+        lay.addWidget(self._icon)
+        lay.addWidget(self._count_lbl)
+        self.hide()
+
+    def setUnread(
+        self,
+        count: int,
+        app_name: str = "",
+        app_color: str = "#FF5A5F",
+        app_id: str = "",
+        tooltip: str = "",
+    ) -> None:
+        """Update icon, count and visibility; hides when count <= 0."""
+        cnt = max(0, int(count))
+        if cnt <= 0:
+            self.hide()
+            return
+
+        self._icon.setApp(app_name or "Notificaciones", app_color, app_id)
+        self._count_lbl.setText("99+" if cnt > 99 else str(cnt))
+
+        c = QColor(app_color)
+        if not c.isValid():
+            c = QColor("#FF5A5F")
+        self._bg_rgba = f"rgba({c.red()}, {c.green()}, {c.blue()}, 0.24)"
+        self._border_rgba = f"rgba({c.red()}, {c.green()}, {c.blue()}, 0.52)"
+        self.setStyleSheet(
+            f"UnreadNotifPill {{ background-color: {self._bg_rgba}; "
+            f"border: 1px solid {self._border_rgba}; border-radius: 10px; }}"
+        )
+        self.setToolTip(tooltip or f"{cnt} notificaciones sin leer")
+        self.adjustSize()
+        self.show()
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+            event.accept()
+            return
+        super().mousePressEvent(event)

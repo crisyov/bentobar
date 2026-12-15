@@ -51,6 +51,7 @@ class NusaTrayIcon(QSystemTrayIcon):
     suppress_toasts_toggled = Signal(bool)
     open_dnd_requested = Signal()
     auto_hide_changed = Signal(int)
+    auto_hide_browser_toggled = Signal(bool)
     source_mode_changed = Signal(str)
     clock_format_changed = Signal(bool)
     monitor_changed = Signal(int)
@@ -66,6 +67,7 @@ class NusaTrayIcon(QSystemTrayIcon):
         monitor_index: int = 0,
         pinned: bool = False,
         auto_hide_minutes: int = 2,
+        auto_hide_on_browser: bool = True,
         capture_notifications: bool = True,
         suppress_toasts: bool = True,
         romanize_lyrics: bool = True,
@@ -80,6 +82,7 @@ class NusaTrayIcon(QSystemTrayIcon):
             monitor_index,
             pinned,
             auto_hide_minutes,
+            auto_hide_on_browser,
             capture_notifications,
             suppress_toasts,
             romanize_lyrics,
@@ -94,6 +97,7 @@ class NusaTrayIcon(QSystemTrayIcon):
         monitor_index: int,
         pinned: bool,
         auto_hide_minutes: int,
+        auto_hide_on_browser: bool,
         capture_notifications: bool,
         suppress_toasts: bool,
         romanize_lyrics: bool,
@@ -151,6 +155,13 @@ class NusaTrayIcon(QSystemTrayIcon):
 
         # Auto-hide submenu
         hide_menu = menu.addMenu("Auto-ocultar por inactividad")
+        self._browser_hide_act = QAction("Minimizar con navegador detrás", hide_menu)
+        self._browser_hide_act.setCheckable(True)
+        self._browser_hide_act.setChecked(auto_hide_on_browser)
+        self._browser_hide_act.toggled.connect(self.auto_hide_browser_toggled.emit)
+        hide_menu.addAction(self._browser_hide_act)
+        hide_menu.addSeparator()
+
         hide_group = QActionGroup(hide_menu)
         hide_group.setExclusive(True)
         for mins, label in [(1, "1 minuto"), (2, "2 minutos"), (5, "5 minutos"), (0, "Nunca")]:

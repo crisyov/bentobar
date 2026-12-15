@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import ctypes
 from datetime import datetime
 from enum import Enum
 import math
+import os
 import time
 from typing import Optional
 
@@ -30,8 +32,10 @@ from src.ui.widgets import (
     NotchProgressBar,
     NusaIconButton,
     RoundedCoverLabel,
+    UnreadNotifPill,
 )
 from src.utils.volume import SystemVolumeController
+from src.utils.window_detector import is_browser_behind_notch_hwnd
 
 _DAYS_ES = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"]
 _MONTHS_ES = [
@@ -43,6 +47,7 @@ _MONTHS_ES = [
 class NotchState(str, Enum):
     HIDDEN_STUB = "hidden_stub"
     COLLAPSED = "collapsed"
+    MUSIC_PEEK = "music_peek"
     NOTIFICATION_TOAST = "notification_toast"
     EXPANDED = "expanded"
     LYRICS = "lyrics"
@@ -79,6 +84,8 @@ class NusaNotchWindow(QWidget):
     COLLAPSED_IDLE_W = 192
     COLLAPSED_ACTIVE_W = 254
     COLLAPSED_H = 38
+    PEEK_W = 368
+    PEEK_H = 74
     TOAST_W = 508
     TOAST_H = 114
     EXPANDED_W = 486
@@ -94,6 +101,7 @@ class NusaNotchWindow(QWidget):
         romanize_lyrics: bool = True,
         auto_hide_minutes: int = 2,
         suppress_toasts: bool = True,
+        auto_hide_on_browser: bool = True,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
@@ -101,6 +109,7 @@ class NusaNotchWindow(QWidget):
         self._monitor_index = monitor_index
         self._pinned = pinned
         self._auto_hide_minutes = auto_hide_minutes
+        self._auto_hide_on_browser = auto_hide_on_browser
         self._source_mode = "usb_pc"
         self._state = NotchState.COLLAPSED
         self._track = TrackInfo()
@@ -108,12 +117,19 @@ class NusaNotchWindow(QWidget):
         self._volume_open = False
         self._status_hint = ""
         self._unread_count = 0
+        self._unread_accent_color = "#FF5A5F"
         self._volume_ctrl = SystemVolumeController()
 
-        # Activity / auto-hide tracking
+        # Activity / auto-hide / browser-overlap / peek tracking
         self._last_activity_mono = time.monotonic()
         self._last_clock_hour = datetime.now().hour
         self._cursor_inside = False
+        self._browser_overlap_active = False
+        self._hidden_by_browser = False
+        self._last_peeked_track_key = ""
+        self._was_playing_for_peek = False
+        self._mouse_btn_was_down = False
+        self._get_async_key_state = self._init_async_key_state()
 
         # 60fps fluid physics state
         self._cur_w = float(self.COLLAPSED_IDLE_W)
@@ -179,19 +195,53 @@ class NusaNotchWindow(QWidget):
         self._mini_eq = EqualizerWidget(self._collapsed_bar)
         self._mini_eq.hide()
 
-        self._mini_unread_dot = QLabel(self._collapsed_bar)
-        self._mini_unread_dot.setFixedSize(7, 7)
-        self._mini_unread_dot.setStyleSheet("background-color: #FF5A5F; border-radius: 3px;")
-        self._mini_unread_dot.hide()
+        self._mini_unread_badge = UnreadNotifPill(self._collapsed_bar)
+        self._mini_unread_badge.clicked.connect(self.open_notifications)
 
         cl.addStretch(1)
         cl.addWidget(self._mini_dot)
         cl.addWidget(self._mini_cover)
         cl.addWidget(self._mini_clock)
         cl.addWidget(self._mini_eq)
-        cl.addWidget(self._mini_unread_dot)
+        cl.addWidget(self._mini_unread_badge)
         cl.addStretch(1)
         root.addWidget(self._collapsed_bar)
+
+        # ---- 1b. MOMENTARY NOW PLAYING PEEK ----
+        self._music_peek_bar = QWidget(self._pill_host)
+        self._music_peek_bar.setFixedHeight(self.PEEK_H - 10)
+        pl = QHBoxLayout(self._music_peek_bar)
+        pl.setContentsMargins(2, 6, 4, 2)
+        pl.setSpacing(12)
+
+        self._peek_cover = RoundedCoverLabel(radius=10, parent=self._music_peek_bar)
+        self._peek_cover.setFixedSize(48, 48)
+
+        peek_meta = QVBoxLayout()
+        peek_meta.setContentsMargins(0, 2, 0, 2)
+        peek_meta.setSpacing(2)
+
+        self._peek_title = MarqueeLabel(self._music_peek_bar)
+        self._peek_title.setMinimumHeight(22)
+        self._peek_title.setCustomFont(QFont("Segoe UI", 13.0, QFont.Weight.Bold))
+        self._peek_title.setTextColor(QColor("#FFFFFF"))
+
+        self._peek_artist = MarqueeLabel(self._music_peek_bar)
+        self._peek_artist.setMinimumHeight(18)
+        self._peek_artist.setCustomFont(QFont("Segoe UI", 10.5, QFont.Weight.Normal))
+        self._peek_artist.setTextColor(QColor("#A8A8B6"))
+
+        peek_meta.addWidget(self._peek_title)
+        peek_meta.addWidget(self._peek_artist)
+
+        self._peek_eq = EqualizerWidget(self._music_peek_bar)
+        self._peek_eq.setFixedSize(22, 16)
+
+        pl.addWidget(self._peek_cover)
+        pl.addLayout(peek_meta, 1)
+        pl.addWidget(self._peek_eq)
+        self._music_peek_bar.hide()
+        root.addWidget(self._music_peek_bar)
 
         # ---- 2. MOMENTARY NOTIFICATION TOAST ----
         self._toast_banner = NotificationBannerWidget(self._pill_host)
@@ -455,6 +505,16 @@ class NusaNotchWindow(QWidget):
         self._toast_hide_timer.setInterval(5500)
         self._toast_hide_timer.timeout.connect(self._on_toast_timeout)
 
+        self._music_peek_timer = QTimer(self)
+        self._music_peek_timer.setSingleShot(True)
+        self._music_peek_timer.setInterval(4000)
+        self._music_peek_timer.timeout.connect(self._on_music_peek_timeout)
+
+        self._browser_timer = QTimer(self)
+        self._browser_timer.setInterval(650)
+        self._browser_timer.timeout.connect(self._check_browser_overlap)
+        self._browser_timer.start()
+
     # ---- Public API ----
 
     def set_clock_24h(self, is_24h: bool) -> None:
@@ -469,7 +529,19 @@ class NusaNotchWindow(QWidget):
         self._auto_hide_minutes = max(0, int(minutes))
         self._mark_activity()
         if self._auto_hide_minutes == 0 and self._state == NotchState.HIDDEN_STUB:
-            self.set_state(NotchState.COLLAPSED)
+            if not (self._auto_hide_on_browser and self._browser_overlap_active):
+                self.set_state(NotchState.COLLAPSED)
+
+    def set_auto_hide_on_browser(self, enabled: bool) -> None:
+        self._auto_hide_on_browser = bool(enabled)
+        if not self._auto_hide_on_browser:
+            self._browser_overlap_active = False
+            if self._state == NotchState.HIDDEN_STUB and self._hidden_by_browser:
+                self._hidden_by_browser = False
+                self._mark_activity()
+                self.set_state(NotchState.COLLAPSED)
+        else:
+            self._check_browser_overlap()
 
     def set_source_mode(self, mode: str) -> None:
         self._source_mode = mode
@@ -501,16 +573,47 @@ class NusaNotchWindow(QWidget):
         """Auto-wake notch from hidden stub when phone connects via USB."""
         self._mark_activity()
         if self._state == NotchState.HIDDEN_STUB:
-            self.set_state(NotchState.COLLAPSED)
+            if not (self._auto_hide_on_browser and self._browser_overlap_active):
+                self.set_state(NotchState.COLLAPSED)
 
     def set_track(self, track: TrackInfo) -> None:
         was_playing = self._has_active_track()
         self._track = track
         self._update_track_ui()
         now_playing = self._has_active_track()
-        if now_playing:
+        is_actively_playing = (
+            bool(track.title)
+            and track.track_key != "__listening__"
+            and track.playback_state == PlaybackState.PLAYING
+        )
+
+        if is_actively_playing:
             self._mark_activity()
+            track_key = track.identity_key()
+            if track_key != self._last_peeked_track_key or not self._was_playing_for_peek:
+                self._last_peeked_track_key = track_key
+                self._was_playing_for_peek = True
+                if self._state in (
+                    NotchState.HIDDEN_STUB,
+                    NotchState.COLLAPSED,
+                    NotchState.MUSIC_PEEK,
+                ):
+                    self._hidden_by_browser = False
+                    self.set_state(NotchState.MUSIC_PEEK)
+                    self._music_peek_timer.start(4000)
+                    return
             if self._state == NotchState.HIDDEN_STUB:
+                if not (self._auto_hide_on_browser and self._browser_overlap_active):
+                    self.set_state(NotchState.COLLAPSED)
+        else:
+            self._was_playing_for_peek = False
+            if self._state == NotchState.MUSIC_PEEK:
+                self._music_peek_timer.stop()
+                self.set_state(self._collapse_target_state())
+                return
+
+        if now_playing and self._state == NotchState.HIDDEN_STUB:
+            if not (self._auto_hide_on_browser and self._browser_overlap_active):
                 self.set_state(NotchState.COLLAPSED)
         if self._state == NotchState.COLLAPSED and was_playing != now_playing:
             self._set_targets_for_state(NotchState.COLLAPSED)
@@ -524,13 +627,16 @@ class NusaNotchWindow(QWidget):
         self._track.cover_bytes = cover_bytes
         self._cover.setPixmapBytes(cover_bytes)
         self._mini_cover.setPixmapBytes(cover_bytes)
+        self._peek_cover.setPixmapBytes(cover_bytes)
 
     def set_lyrics(self, lyrics: LyricsData) -> None:
         self._lyrics_widget.setLyrics(lyrics)
 
     def update_spectrum(self, bands: list[float], rms: float) -> None:
         active = self._has_active_track() and self._track.playback_state == PlaybackState.PLAYING
-        self._mini_eq.setLevels(bands, active or rms > 0.0022)
+        levels_active = active or rms > 0.0022
+        self._mini_eq.setLevels(bands, levels_active)
+        self._peek_eq.setLevels(bands, levels_active)
 
     def set_status_hint(self, text: str) -> None:
         self._status_hint = text
@@ -544,6 +650,7 @@ class NusaNotchWindow(QWidget):
     def show_notification_toast(self, item: NotificationItem) -> None:
         """Pop open a wide momentary banner when a Windows notification arrives."""
         self._mark_activity()
+        self._music_peek_timer.stop()
         self._toast_banner.setNotification(item)
         # If user already has Expanded / Lyrics / Notifications open, only update badge
         if self._state in (NotchState.EXPANDED, NotchState.LYRICS, NotchState.NOTIFICATIONS):
@@ -554,16 +661,53 @@ class NusaNotchWindow(QWidget):
     def set_notifications(self, items: list[NotificationItem], unread_count: int) -> None:
         self._unread_count = unread_count
         self._bell_btn.setBadgeCount(unread_count)
-        self._mini_unread_dot.setVisible(unread_count > 0)
+
+        latest_unread = next((it for it in items if not it.is_read), None)
+        if unread_count > 0 and latest_unread is not None:
+            app_unread = sum(
+                1 for it in items if not it.is_read and it.app_name == latest_unread.app_name
+            )
+            shown_count = app_unread if app_unread > 0 else unread_count
+            tip = f"{latest_unread.app_name}: {shown_count} sin leer"
+            if unread_count > shown_count:
+                tip += f" (Total: {unread_count})"
+            self._unread_accent_color = latest_unread.app_color
+            self._mini_unread_badge.setUnread(
+                shown_count,
+                latest_unread.app_name,
+                latest_unread.app_color,
+                latest_unread.app_id,
+                tip,
+            )
+        elif unread_count > 0:
+            self._unread_accent_color = "#FF5A5F"
+            self._mini_unread_badge.setUnread(
+                unread_count,
+                "Notificaciones",
+                "#FF5A5F",
+                "",
+                f"{unread_count} sin leer",
+            )
+        else:
+            self._unread_accent_color = "#FF5A5F"
+            self._mini_unread_badge.setUnread(0)
+
         self._notif_center.setNotifications(items)
+        if self._state == NotchState.COLLAPSED:
+            self._set_targets_for_state(NotchState.COLLAPSED)
+        elif self._state == NotchState.HIDDEN_STUB:
+            self.update()
 
     def open_notifications(self) -> None:
         self._toast_hide_timer.stop()
+        self._music_peek_timer.stop()
         self._mark_activity()
         self.set_state(NotchState.NOTIFICATIONS)
         self.notifications_opened.emit()
 
     def set_state(self, state: NotchState) -> None:
+        if state != NotchState.MUSIC_PEEK:
+            self._music_peek_timer.stop()
         if state == NotchState.LYRICS:
             self._lyrics_open = True
         else:
@@ -576,15 +720,18 @@ class NusaNotchWindow(QWidget):
 
     def expand(self) -> None:
         self._mark_activity()
-        if self._state in (NotchState.HIDDEN_STUB, NotchState.COLLAPSED):
+        self._music_peek_timer.stop()
+        self._hidden_by_browser = False
+        if self._state in (NotchState.HIDDEN_STUB, NotchState.COLLAPSED, NotchState.MUSIC_PEEK):
             self.set_state(NotchState.EXPANDED)
 
     def collapse(self) -> None:
         self._toast_hide_timer.stop()
+        self._music_peek_timer.stop()
         self._volume_open = False
         self._vol_slider.hide()
         self._mark_activity()
-        self.set_state(NotchState.COLLAPSED)
+        self.set_state(self._collapse_target_state())
 
     # ---- Internals ----
 
@@ -607,12 +754,59 @@ class NusaNotchWindow(QWidget):
         y = geo.y()
         self.move(x, y)
 
+    def _init_async_key_state(self):
+        if os.name != "nt":
+            return None
+        try:
+            fn = ctypes.windll.user32.GetAsyncKeyState
+            fn.argtypes = [ctypes.c_int]
+            fn.restype = ctypes.c_short
+            return fn
+        except Exception:
+            return None
+
+    def _collapse_target_state(self) -> NotchState:
+        if self._auto_hide_on_browser and self._browser_overlap_active and not self._pinned:
+            self._hidden_by_browser = True
+            return NotchState.HIDDEN_STUB
+        self._hidden_by_browser = False
+        return NotchState.COLLAPSED
+
+    def _check_browser_overlap(self) -> None:
+        if not self._auto_hide_on_browser or not self.isVisible():
+            self._browser_overlap_active = False
+            return
+
+        overlap = is_browser_behind_notch_hwnd(int(self.winId()))
+        self._browser_overlap_active = overlap
+
+        if (
+            overlap
+            and self._state == NotchState.COLLAPSED
+            and not self._pinned
+            and not self._cursor_inside
+        ):
+            self._hidden_by_browser = True
+            self.set_state(NotchState.HIDDEN_STUB)
+        elif (
+            not overlap
+            and self._state == NotchState.HIDDEN_STUB
+            and self._hidden_by_browser
+        ):
+            self._hidden_by_browser = False
+            self._mark_activity()
+            self.set_state(NotchState.COLLAPSED)
+
     def _target_metrics_for_state(self, state: NotchState) -> tuple[float, float, float, float]:
         if state == NotchState.HIDDEN_STUB:
             return (float(self.STUB_W), float(self.STUB_H), 4.0, 5.0)
         if state == NotchState.COLLAPSED:
             w = self.COLLAPSED_ACTIVE_W if self._has_active_track() else self.COLLAPSED_IDLE_W
+            if self._unread_count > 0:
+                w += 54 if self._unread_count >= 10 else 46
             return (float(w), float(self.COLLAPSED_H), 17.0, 11.0)
+        if state == NotchState.MUSIC_PEEK:
+            return (float(self.PEEK_W), float(self.PEEK_H), 20.0, 13.0)
         if state == NotchState.NOTIFICATION_TOAST:
             return (float(self.TOAST_W), float(self.TOAST_H), 22.0, float(self.EAR_W))
         if state in (NotchState.LYRICS, NotchState.NOTIFICATIONS):
@@ -623,12 +817,14 @@ class NusaNotchWindow(QWidget):
         s = self._state
         is_stub = s == NotchState.HIDDEN_STUB
         is_collapsed = s == NotchState.COLLAPSED
+        is_peek = s == NotchState.MUSIC_PEEK
         is_toast = s == NotchState.NOTIFICATION_TOAST
         is_header = s in (NotchState.EXPANDED, NotchState.LYRICS, NotchState.NOTIFICATIONS)
         is_player = s in (NotchState.EXPANDED, NotchState.LYRICS)
 
         self._pill_host.setVisible(not is_stub)
         self._collapsed_bar.setVisible(is_collapsed)
+        self._music_peek_bar.setVisible(is_peek)
         self._toast_banner.setVisible(is_toast)
         self._header_bar.setVisible(is_header)
         self._player_body.setVisible(is_player)
@@ -719,6 +915,9 @@ class NusaNotchWindow(QWidget):
             self._hover_collapse_timer.stop()
             if self._state == NotchState.NOTIFICATION_TOAST:
                 self._toast_hide_timer.stop()
+            elif self._state == NotchState.MUSIC_PEEK:
+                self._music_peek_timer.stop()
+                self._hover_expand_timer.start()
             elif self._state in (NotchState.HIDDEN_STUB, NotchState.COLLAPSED):
                 self._hover_expand_timer.start()
         elif not inside and self._cursor_inside:
@@ -726,8 +925,25 @@ class NusaNotchWindow(QWidget):
             self._hover_expand_timer.stop()
             if self._state == NotchState.NOTIFICATION_TOAST:
                 self._toast_hide_timer.start(2600)
+            elif self._state == NotchState.MUSIC_PEEK:
+                self._music_peek_timer.start(1600)
             elif self._state == NotchState.EXPANDED and not self._pinned:
                 self._hover_collapse_timer.start()
+
+        # Global outside-click detection so Notification list / Toast dismisses cleanly on outside click
+        if self._get_async_key_state is not None:
+            btn_down = bool(
+                (self._get_async_key_state(0x01) & 0x8000)
+                or (self._get_async_key_state(0x02) & 0x8000)
+            )
+            clicked_edge = btn_down and not self._mouse_btn_was_down
+            self._mouse_btn_was_down = btn_down
+            if (
+                clicked_edge
+                and not inside
+                and self._state in (NotchState.NOTIFICATIONS, NotchState.NOTIFICATION_TOAST)
+            ):
+                self.collapse()
 
     def _update_clock(self) -> None:
         now = datetime.now()
@@ -743,12 +959,13 @@ class NusaNotchWindow(QWidget):
         month_name = _MONTHS_ES[now.month - 1]
         self._hdr_datetime.setText(f"{day_name} {now.day} {month_name} {now.year}  {time_str}")
 
-        # Auto-wake from hidden stub when hour changes
+        # Auto-wake from hidden stub when hour changes (unless browser tabs sit behind notch)
         if now.hour != self._last_clock_hour:
             self._last_clock_hour = now.hour
             if self._state == NotchState.HIDDEN_STUB:
-                self._mark_activity()
-                self.set_state(NotchState.COLLAPSED)
+                if not (self._auto_hide_on_browser and self._browser_overlap_active):
+                    self._mark_activity()
+                    self.set_state(NotchState.COLLAPSED)
 
         # Auto-hide into minimal stub after inactivity when no music is playing
         if (
@@ -770,6 +987,9 @@ class NusaNotchWindow(QWidget):
             self._artist_lbl.setText(t.artist or "Artista desconocido")
             self._cover.setPixmapBytes(t.cover_bytes)
             self._mini_cover.setPixmapBytes(t.cover_bytes)
+            self._peek_cover.setPixmapBytes(t.cover_bytes)
+            self._peek_title.setText(t.title)
+            self._peek_artist.setText(t.artist or "Artista desconocido")
             self._source_badge.setText(t.source_label or "")
             self._source_badge.setVisible(bool(t.source_label))
             dot_color = "#5CE1A6" if t.playback_state == PlaybackState.PLAYING else "#E5B55C"
@@ -784,6 +1004,9 @@ class NusaNotchWindow(QWidget):
             self._artist_lbl.setText(self._status_hint or "Conecta tu celular por USB o reproduce música")
             self._cover.setPixmapBytes(None)
             self._mini_cover.setPixmapBytes(None)
+            self._peek_cover.setPixmapBytes(None)
+            self._peek_title.setText("Sin reproducción")
+            self._peek_artist.setText("")
             self._source_badge.hide()
             self._hdr_dot.setStyleSheet(
                 "background-color: #1B2838; border: 2px solid #4C88D0; border-radius: 5px;"
@@ -839,11 +1062,15 @@ class NusaNotchWindow(QWidget):
 
     def _on_toast_dismissed(self) -> None:
         self._toast_hide_timer.stop()
-        self.set_state(NotchState.COLLAPSED)
+        self.set_state(self._collapse_target_state())
 
     def _on_toast_timeout(self) -> None:
         if self._state == NotchState.NOTIFICATION_TOAST and not self._cursor_inside:
-            self.set_state(NotchState.COLLAPSED)
+            self.set_state(self._collapse_target_state())
+
+    def _on_music_peek_timeout(self) -> None:
+        if self._state == NotchState.MUSIC_PEEK and not self._cursor_inside:
+            self.set_state(self._collapse_target_state())
 
     def _toggle_pin(self) -> None:
         self._pinned = not self._pinned
@@ -883,7 +1110,7 @@ class NusaNotchWindow(QWidget):
             pos = event.position()
             left = (self.CANVAS_W - self._cur_w) / 2.0
             if left <= pos.x() <= left + self._cur_w and pos.y() <= self._cur_h:
-                if self._state in (NotchState.HIDDEN_STUB, NotchState.COLLAPSED):
+                if self._state in (NotchState.HIDDEN_STUB, NotchState.COLLAPSED, NotchState.MUSIC_PEEK):
                     self._hover_expand_timer.stop()
                     self.expand()
                     event.accept()
@@ -950,7 +1177,7 @@ class NusaNotchWindow(QWidget):
             pill_w = min(26.0, max(12.0, (w - 2 * ear) * 0.45))
             px = (self.CANVAS_W - pill_w) / 2.0
             py = max(2.0, h - 4.0)
-            ind_color = QColor("#FF5A5F") if self._unread_count > 0 else QColor(255, 255, 255, 115)
+            ind_color = QColor(self._unread_accent_color) if self._unread_count > 0 else QColor(255, 255, 255, 115)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(ind_color)
             painter.drawRoundedRect(QRectF(px, py, pill_w, 2.2), 1.1, 1.1)

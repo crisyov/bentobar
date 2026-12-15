@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from src.models import NotificationItem
-from src.ui.widgets import NusaIconButton
+from src.ui.widgets import AppIconBadge, NusaIconButton
 
 
 class NotificationBannerWidget(QWidget):
@@ -35,16 +35,15 @@ class NotificationBannerWidget(QWidget):
         root.setContentsMargins(4, 8, 4, 6)
         root.setSpacing(6)
 
-        # Header: App badge + time + close
+        # Header: App icon badge + friendly name + time + close
         hdr = QHBoxLayout()
-        hdr.setSpacing(7)
+        hdr.setSpacing(8)
 
-        self._app_dot = QLabel(self)
-        self._app_dot.setFixedSize(10, 10)
+        self._app_icon = AppIconBadge(size=20, parent=self)
 
         self._app_lbl = QLabel("App", self)
         self._app_lbl.setStyleSheet(
-            "color: #E2E2EC; font-family: 'Segoe UI'; font-size: 12px; font-weight: 700;"
+            "color: #ECECF4; font-family: 'Segoe UI'; font-size: 12.5px; font-weight: 700;"
         )
 
         self._time_lbl = QLabel("", self)
@@ -56,7 +55,7 @@ class NotificationBannerWidget(QWidget):
         self._close_btn.setToolTip("Ocultar notificación")
         self._close_btn.clicked.connect(self.dismiss_clicked.emit)
 
-        hdr.addWidget(self._app_dot)
+        hdr.addWidget(self._app_icon)
         hdr.addWidget(self._app_lbl)
         hdr.addStretch(1)
         hdr.addWidget(self._time_lbl)
@@ -95,14 +94,20 @@ class NotificationBannerWidget(QWidget):
         root.addLayout(body_row)
 
     def setNotification(self, item: NotificationItem) -> None:
-        self._app_dot.setStyleSheet(
-            f"background-color: {item.app_color}; border-radius: 5px;"
-        )
+        self._app_icon.setApp(item.app_name, item.app_color, item.app_id)
         self._app_lbl.setText(item.app_name)
         self._time_lbl.setText(item.timestamp_str)
-        self._title_lbl.setText(item.title)
-        self._body_lbl.setText(item.body or "")
-        self._body_lbl.setVisible(bool(item.body))
+
+        title = (item.title or "").strip()
+        body = (item.body or "").strip()
+        if body and title.lower() == item.app_name.strip().lower():
+            self._title_lbl.setText(body)
+            self._body_lbl.setText("")
+            self._body_lbl.hide()
+        else:
+            self._title_lbl.setText(title or item.app_name)
+            self._body_lbl.setText(body)
+            self._body_lbl.setVisible(bool(body))
 
         if item.image_path:
             pm = QPixmap(item.image_path)
@@ -148,13 +153,14 @@ class _NotificationCard(QFrame):
         layout.setSpacing(3)
 
         top = QHBoxLayout()
-        top.setSpacing(6)
-        dot = QLabel(self)
-        dot.setFixedSize(8, 8)
-        dot.setStyleSheet(f"background-color: {item.app_color}; border-radius: 4px; border: none;")
+        top.setSpacing(8)
+        icon_badge = AppIconBadge(size=20, parent=self)
+        icon_badge.setApp(item.app_name, item.app_color, item.app_id)
 
         app_lbl = QLabel(item.app_name, self)
-        app_lbl.setStyleSheet("color: #C8C8D4; font-size: 11px; font-weight: 700; border: none; background: transparent;")
+        app_lbl.setStyleSheet(
+            "color: #E4E4EE; font-size: 12px; font-weight: 700; border: none; background: transparent;"
+        )
 
         time_lbl = QLabel(item.timestamp_str, self)
         time_lbl.setStyleSheet("color: rgba(255,255,255,0.45); font-size: 10.5px; border: none; background: transparent;")
@@ -162,23 +168,33 @@ class _NotificationCard(QFrame):
         close_btn = NusaIconButton("close", size=20, parent=self)
         close_btn.clicked.connect(lambda: self.dismissed.emit(self._notif_id))
 
-        top.addWidget(dot)
+        top.addWidget(icon_badge)
         top.addWidget(app_lbl)
         top.addStretch(1)
         top.addWidget(time_lbl)
         top.addWidget(close_btn)
         layout.addLayout(top)
 
-        title_lbl = QLabel(item.title, self)
-        title_lbl.setWordWrap(True)
-        title_lbl.setStyleSheet("color: #FFFFFF; font-size: 13px; font-weight: 700; border: none; background: transparent;")
-        layout.addWidget(title_lbl)
+        title_txt = (item.title or "").strip()
+        body_txt = (item.body or "").strip()
+        if body_txt and title_txt.lower() == item.app_name.strip().lower():
+            msg_lbl = QLabel(body_txt, self)
+            msg_lbl.setWordWrap(True)
+            msg_lbl.setStyleSheet(
+                "color: #FFFFFF; font-size: 12.5px; font-weight: 600; border: none; background: transparent;"
+            )
+            layout.addWidget(msg_lbl)
+        else:
+            title_lbl = QLabel(title_txt or item.app_name, self)
+            title_lbl.setWordWrap(True)
+            title_lbl.setStyleSheet("color: #FFFFFF; font-size: 13px; font-weight: 700; border: none; background: transparent;")
+            layout.addWidget(title_lbl)
 
-        if item.body:
-            body_lbl = QLabel(item.body, self)
-            body_lbl.setWordWrap(True)
-            body_lbl.setStyleSheet("color: #B8B8C4; font-size: 12px; border: none; background: transparent;")
-            layout.addWidget(body_lbl)
+            if body_txt:
+                body_lbl = QLabel(body_txt, self)
+                body_lbl.setWordWrap(True)
+                body_lbl.setStyleSheet("color: #B8B8C4; font-size: 12px; border: none; background: transparent;")
+                layout.addWidget(body_lbl)
 
 
 class NotificationCenterWidget(QWidget):

@@ -6,7 +6,8 @@ Tu cajita compacta en el borde superior de Windows 11 con animación fluida a 60
 
 1. **Reloj, música y animación fluida a 60 fps**:
    - Se despliega suavemente al acercar el cursor o hacer clic.
-   - Si no hay música ni actividad tras unos minutos (configurable: 1, 2, 5 min o Nunca), se minimiza a un **indicador discreto** arriba al centro y vuelve a mostrarse automáticamente si **cambia la hora**, **detecta música** o **conectas el celular**.
+   - Muestra una **animación momentánea con carátula y canción** al iniciar o cambiar de pista y luego vuelve a minimizarse.
+   - Se minimiza automáticamente al **indicador discreto** si detecta un **navegador web** detrás del notch (para ver cómodamente las pestañas) o tras unos minutos de inactividad, y vuelve a mostrarse al detectar música, cambiar la hora o conectar el celular.
 2. **Celular USB (Oficina / Fortinet) + Bluetooth Audio Receiver**:
    - Sigue escuchando el audio por **Bluetooth Audio Receiver**.
    - Conecta tu Xiaomi por cable USB con **Depuración USB** para ver título, artista, carátula, progreso en vivo y controles de **Anterior / Play-Pausa / Siguiente**.
@@ -15,13 +16,14 @@ Tu cajita compacta en el borde superior de Windows 11 con animación fluida a 60
    - Convierte automáticamente letras en **Japonés (Kanji/Hiragana/Katakana)** y **Coreano (Hangul)** a **Romaji** con la letra original debajo (puedes alternar el botón **`Romaji`** en cualquier momento).
    - Pulsa **`Flotar ↗`** para desanclarla a una ventana **transparente, movible y redimensionable** (al pasar el mouse aparecen los controles de opacidad, sincronización `-0.5s`/`+0.5s`, volver a anclar o cerrar).
 4. **Notificaciones de Windows en BentoBar (Teams, WhatsApp, todas las apps)**:
-   - Muestra un **banner amplio momentáneo** arriba cuando llega una notificación y guarda el historial en un listado tipo celular accesible desde el ícono de **campana (🔔)**.
+   - Muestra íconos y nombres limpios por aplicación, un **banner amplio momentáneo** arriba al llegar un aviso y el **ícono + contador de no leídas** en la barra compacta.
+   - Guarda el historial en un listado tipo celular accesible desde la **campana (🔔)** (se cierra automáticamente al hacer clic fuera de él).
    - Incluye opción activa por defecto para **ocultar los popups de abajo a la derecha** de Windows (y acceso rápido a *No molestar* de Windows desde el mismo panel o la bandeja).
 
 ## Instalación en otros equipos (sin Python)
 
 Descarga desde [GitHub Releases](https://github.com/crisyov/bentobar/releases):
-- **`BentoBar-Setup-v1.2.0.exe`**: instalador para Windows 11 (sin requerir permisos de administrador, crea acceso directo e inicio automático opcional).
+- **`BentoBar-Setup-v1.3.0.exe`**: instalador para Windows 11 (sin requerir permisos de administrador, crea acceso directo e inicio automático opcional).
 - **`BentoBar.exe`**: versión portable de un solo archivo (incluye `adb.exe`, diccionarios de Romaji y auto-actualizador desde GitHub).
 
 ## Cómo iniciar desde código fuente

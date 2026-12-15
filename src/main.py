@@ -96,6 +96,7 @@ def main() -> int:
         romanize_lyrics=cfg.romanize_lyrics,
         auto_hide_minutes=cfg.auto_hide_minutes,
         suppress_toasts=cfg.suppress_windows_toasts,
+        auto_hide_on_browser=cfg.auto_hide_on_browser,
     )
     notch.set_source_mode(cfg.source_mode)
 
@@ -122,6 +123,7 @@ def main() -> int:
         monitor_index=cfg.monitor_index,
         pinned=cfg.pinned,
         auto_hide_minutes=cfg.auto_hide_minutes,
+        auto_hide_on_browser=cfg.auto_hide_on_browser,
         capture_notifications=cfg.capture_notifications,
         suppress_toasts=cfg.suppress_windows_toasts,
         romanize_lyrics=cfg.romanize_lyrics,
@@ -200,6 +202,11 @@ def main() -> int:
     def on_auto_hide_changed(minutes: int) -> None:
         cfg.auto_hide_minutes = minutes
         notch.set_auto_hide_minutes(minutes)
+        save_config(cfg)
+
+    def on_auto_hide_browser_toggled(enabled: bool) -> None:
+        cfg.auto_hide_on_browser = enabled
+        notch.set_auto_hide_on_browser(enabled)
         save_config(cfg)
 
     def on_capture_notif_toggled(enabled: bool) -> None:
@@ -314,6 +321,7 @@ def main() -> int:
     tray.suppress_toasts_toggled.connect(on_suppress_toasts_toggled)
     tray.open_dnd_requested.connect(open_windows_dnd_settings)
     tray.auto_hide_changed.connect(on_auto_hide_changed)
+    tray.auto_hide_browser_toggled.connect(on_auto_hide_browser_toggled)
     tray.source_mode_changed.connect(on_source_mode_changed)
     tray.clock_format_changed.connect(on_clock_changed)
     tray.monitor_changed.connect(on_monitor_changed)
@@ -355,19 +363,29 @@ def main() -> int:
             body="Notificación de prueba en el notch.",
             timestamp_str="10:30 AM",
         )
+        demo_lightshot = NotificationItem(
+            notif_id=2,
+            app_id="NotifyIconGeneratedAumid",
+            app_name="Lightshot",
+            app_color="#A855F7",
+            title="Lightshot",
+            body="Su pantalla se copió al portapapeles",
+            timestamp_str="10:31 AM",
+        )
         on_track_changed(demo_track)
         on_lyrics_updated(demo_lyrics)
         on_position_updated(demo_track)
-        notch.set_notifications([demo_notif], 1)
+        notch.set_notifications([demo_lightshot, demo_notif], 2)
 
-        QTimer.singleShot(200, lambda: notch.set_state(NotchState.HIDDEN_STUB))
-        QTimer.singleShot(450, lambda: notch.show_notification_toast(demo_notif))
-        QTimer.singleShot(800, lambda: notch.set_state(NotchState.EXPANDED))
-        QTimer.singleShot(1100, lambda: notch.set_state(NotchState.LYRICS))
-        QTimer.singleShot(1400, open_floating_lyrics)
-        QTimer.singleShot(1750, lambda: notch.set_state(NotchState.NOTIFICATIONS))
-        QTimer.singleShot(2100, lambda: notch.set_state(NotchState.COLLAPSED))
-        QTimer.singleShot(2400, shutdown)
+        QTimer.singleShot(200, lambda: notch.set_state(NotchState.MUSIC_PEEK))
+        QTimer.singleShot(450, lambda: notch.set_state(NotchState.HIDDEN_STUB))
+        QTimer.singleShot(650, lambda: notch.show_notification_toast(demo_lightshot))
+        QTimer.singleShot(950, lambda: notch.set_state(NotchState.EXPANDED))
+        QTimer.singleShot(1200, lambda: notch.set_state(NotchState.LYRICS))
+        QTimer.singleShot(1500, open_floating_lyrics)
+        QTimer.singleShot(1800, lambda: notch.set_state(NotchState.NOTIFICATIONS))
+        QTimer.singleShot(2150, lambda: notch.set_state(NotchState.COLLAPSED))
+        QTimer.singleShot(2450, shutdown)
     else:
         controller.start()
         notif_monitor.start()

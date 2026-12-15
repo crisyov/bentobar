@@ -21,6 +21,7 @@ class AppConfig:
     adb_last_host: str = ""
     visible: bool = True
     auto_hide_minutes: int = 2
+    auto_hide_on_browser: bool = True
     capture_notifications: bool = True
     suppress_windows_toasts: bool = True
     floating_lyrics_x: int = -1

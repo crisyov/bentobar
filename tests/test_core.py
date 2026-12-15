@@ -15,6 +15,7 @@ from src.lyrics.lrclib_client import LrcLibClient, clean_track_title
 from src.lyrics.romanizer import romanize_line
 from src.models import NotificationItem
 from src.utils.updater import parse_version
+from src.utils.window_detector import is_browser_behind_notch_hwnd
 from src.sources.adb_source import AdbSource
 from src.sources.audio_recognizer import AudioLoopbackRecognizer
 from src.sources.smtc_source import SmtcSource, get_smtc_track_sync
@@ -160,6 +161,15 @@ def test_windows_notifications_parser() -> None:
 
     wa_name, _ = friendly_app_info("5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App")
     assert wa_name == "WhatsApp"
+
+    ls_name, ls_color = friendly_app_info("NotifyIconGeneratedAumid", "Lightshot")
+    assert ls_name == "Lightshot"
+    assert ls_color == "#A855F7"
+
+    generic_name, _ = friendly_app_info("NotifyIconGeneratedAumid", "AppPrueba")
+    assert generic_name == "AppPrueba"
+
+    assert isinstance(is_browser_behind_notch_hwnd(0), bool)
 
     t_str = filetime_to_local_str(134417394439058444, clock_24h=True)
     assert ":" in t_str
