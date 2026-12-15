@@ -35,7 +35,7 @@ from src.ui.widgets import (
     UnreadNotifPill,
 )
 from src.utils.volume import SystemVolumeController
-from src.utils.window_detector import is_browser_behind_notch_hwnd
+from src.utils.window_detector import TabOverlapWatcher
 
 _DAYS_ES = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"]
 _MONTHS_ES = [
@@ -154,9 +154,12 @@ class NusaNotchWindow(QWidget):
 
         self._build_ui(lyrics_offset, romanize_lyrics, suppress_toasts)
         self._setup_timers()
+        self._tab_watcher = TabOverlapWatcher(enabled=auto_hide_on_browser, parent=self)
+        self._tab_watcher.overlap_changed.connect(self._on_tab_overlap_changed)
         self._place_fixed_canvas()
         self._update_clock()
         self._apply_state_immediate(NotchState.COLLAPSED)
+        self._tab_watcher.start()
 
     def _build_ui(self, lyrics_offset: float, romanize_lyrics: bool, suppress_toasts: bool) -> None:
         # Positioned dynamically inside the animated pill bounds
@@ -512,12 +515,10 @@ class NusaNotchWindow(QWidget):
         self._music_peek_timer.setInterval(4000)
         self._music_peek_timer.timeout.connect(self._on_music_peek_timeout)
 
-        self._browser_timer = QTimer(self)
-        self._browser_timer.setInterval(650)
-        self._browser_timer.timeout.connect(self._check_browser_overlap)
-        self._browser_timer.start()
-
     # ---- Public API ----
+
+    def stop_watchers(self) -> None:
+        self._tab_watcher.stop()
 
     def set_clock_24h(self, is_24h: bool) -> None:
         self._clock_24h = is_24h
@@ -526,6 +527,7 @@ class NusaNotchWindow(QWidget):
     def set_monitor_index(self, idx: int) -> None:
         self._monitor_index = idx
         self._place_fixed_canvas()
+        self._sync_tab_watcher_params()
 
     def set_auto_hide_minutes(self, minutes: int) -> None:
         self._auto_hide_minutes = max(0, int(minutes))
@@ -536,14 +538,14 @@ class NusaNotchWindow(QWidget):
 
     def set_auto_hide_on_browser(self, enabled: bool) -> None:
         self._auto_hide_on_browser = bool(enabled)
+        self._tab_watcher.set_enabled(self._auto_hide_on_browser)
+        self._sync_tab_watcher_params()
         if not self._auto_hide_on_browser:
             self._browser_overlap_active = False
             if self._state == NotchState.HIDDEN_STUB and self._hidden_by_browser:
                 self._hidden_by_browser = False
                 self._mark_activity()
                 self.set_state(NotchState.COLLAPSED)
-        else:
-            self._check_browser_overlap()
 
     def set_source_mode(self, mode: str) -> None:
         self._source_mode = mode
@@ -591,6 +593,7 @@ class NusaNotchWindow(QWidget):
 
         if is_actively_playing:
             self._mark_activity()
+            self._sync_tab_watcher_params()
             track_key = track.identity_key()
             if track_key != self._last_peeked_track_key or not self._was_playing_for_peek:
                 self._last_peeked_track_key = track_key
@@ -609,6 +612,7 @@ class NusaNotchWindow(QWidget):
                     self.set_state(NotchState.COLLAPSED)
         else:
             self._was_playing_for_peek = False
+            self._sync_tab_watcher_params()
             if self._state == NotchState.MUSIC_PEEK:
                 self._music_peek_timer.stop()
                 self.set_state(self._collapse_target_state())
@@ -695,6 +699,7 @@ class NusaNotchWindow(QWidget):
             self._mini_unread_badge.setUnread(0)
 
         self._notif_center.setNotifications(items)
+        self._sync_tab_watcher_params()
         if self._state == NotchState.COLLAPSED:
             self._set_targets_for_state(NotchState.COLLAPSED)
         elif self._state == NotchState.HIDDEN_STUB:
@@ -774,24 +779,38 @@ class NusaNotchWindow(QWidget):
         self._hidden_by_browser = False
         return NotchState.COLLAPSED
 
-    def _check_browser_overlap(self) -> None:
-        if not self._auto_hide_on_browser or not self.isVisible():
+    def _collapsed_target_width_px(self) -> int:
+        w = self.COLLAPSED_ACTIVE_W if self._has_active_track() else self.COLLAPSED_IDLE_W
+        if self._unread_count > 0:
+            w += 54 if self._unread_count >= 10 else 46
+        return int(w)
+
+    def _sync_tab_watcher_params(self) -> None:
+        try:
+            hwnd = int(self.winId())
+        except Exception:
+            hwnd = 0
+        dpr = max(1.0, float(self.devicePixelRatioF()))
+        phys_w = int(round(self._collapsed_target_width_px() * dpr))
+        self._tab_watcher.set_notch_params(hwnd, phys_w)
+
+    def _on_tab_overlap_changed(self, overlap: bool) -> None:
+        if not self._auto_hide_on_browser:
             self._browser_overlap_active = False
             return
 
-        overlap = is_browser_behind_notch_hwnd(int(self.winId()))
-        self._browser_overlap_active = overlap
-
+        self._browser_overlap_active = bool(overlap)
         if (
-            overlap
+            self._browser_overlap_active
             and self._state == NotchState.COLLAPSED
             and not self._pinned
             and not self._cursor_inside
+            and self.isVisible()
         ):
             self._hidden_by_browser = True
             self.set_state(NotchState.HIDDEN_STUB)
         elif (
-            not overlap
+            not self._browser_overlap_active
             and self._state == NotchState.HIDDEN_STUB
             and self._hidden_by_browser
         ):
@@ -803,10 +822,7 @@ class NusaNotchWindow(QWidget):
         if state == NotchState.HIDDEN_STUB:
             return (float(self.STUB_W), float(self.STUB_H), 4.0, 5.0)
         if state == NotchState.COLLAPSED:
-            w = self.COLLAPSED_ACTIVE_W if self._has_active_track() else self.COLLAPSED_IDLE_W
-            if self._unread_count > 0:
-                w += 54 if self._unread_count >= 10 else 46
-            return (float(w), float(self.COLLAPSED_H), 17.0, 11.0)
+            return (float(self._collapsed_target_width_px()), float(self.COLLAPSED_H), 17.0, 11.0)
         if state == NotchState.MUSIC_PEEK:
             return (float(self.PEEK_W), float(self.PEEK_H), 20.0, 13.0)
         if state == NotchState.NOTIFICATION_TOAST:
@@ -1118,7 +1134,11 @@ class NusaNotchWindow(QWidget):
             return
         self.collapse()
 
-    # ---- Mouse / Keyboard Events ----
+    # ---- Mouse / Keyboard / Window Events ----
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._sync_tab_watcher_params()
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:

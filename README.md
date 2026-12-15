@@ -7,7 +7,7 @@ Tu cajita compacta en el borde superior de Windows 11 con animación fluida a 60
 1. **Reloj, música y animación fluida a 60 fps**:
    - Se despliega suavemente al acercar el cursor o hacer clic.
    - Muestra una **animación momentánea con carátula y canción** al iniciar o cambiar de pista y luego vuelve a minimizarse.
-   - Se minimiza automáticamente al **indicador discreto** si detecta un **navegador web** detrás del notch (para ver cómodamente las pestañas) o tras unos minutos de inactividad, y vuelve a mostrarse al detectar música, cambiar la hora o conectar el celular.
+   - Se minimiza automáticamente al **indicador discreto** si detecta **pestañas reales** (de navegadores como Edge/Chrome/Brave/Firefox o Explorador de archivos) detrás del notch (para verlas y hacerles clic cómodamente) o tras unos minutos de inactividad, y vuelve a mostrarse automáticamente cuando quedan libres o detecta música.
 2. **Celular USB (Oficina / Fortinet) + Bluetooth Audio Receiver**:
    - Sigue escuchando el audio por **Bluetooth Audio Receiver**.
    - Conecta tu Xiaomi por cable USB con **Depuración USB** para ver título, artista, carátula, progreso en vivo y controles de **Anterior / Play-Pausa / Siguiente**.
@@ -23,7 +23,7 @@ Tu cajita compacta en el borde superior de Windows 11 con animación fluida a 60
 ## Instalación en otros equipos (sin Python)
 
 Descarga desde [GitHub Releases](https://github.com/crisyov/bentobar/releases):
-- **`BentoBar-Setup-v1.3.2.exe`**: instalador para Windows 11 (sin requerir permisos de administrador, crea acceso directo e inicio automático opcional).
+- **`BentoBar-Setup-v1.3.3.exe`**: instalador para Windows 11 (sin requerir permisos de administrador, crea acceso directo e inicio automático opcional).
 - **`BentoBar.exe`**: versión portable de un solo archivo (incluye `adb.exe`, diccionarios de Romaji y auto-actualizador desde GitHub).
 
 ## Cómo iniciar desde código fuente

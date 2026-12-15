@@ -155,7 +155,7 @@ class NusaTrayIcon(QSystemTrayIcon):
 
         # Auto-hide submenu
         hide_menu = menu.addMenu("Auto-ocultar por inactividad")
-        self._browser_hide_act = QAction("Minimizar con navegador detrás", hide_menu)
+        self._browser_hide_act = QAction("Minimizar si hay pestañas detrás", hide_menu)
         self._browser_hide_act.setCheckable(True)
         self._browser_hide_act.setChecked(auto_hide_on_browser)
         self._browser_hide_act.toggled.connect(self.auto_hide_browser_toggled.emit)

@@ -19,7 +19,7 @@ from src.lyrics.lrclib_client import LrcLibClient, clean_track_title
 from src.lyrics.romanizer import romanize_line
 from src.models import NotificationItem
 from src.utils.updater import _clean_subprocess_env, build_swap_ps1_script, parse_version
-from src.utils.window_detector import is_browser_behind_notch_hwnd
+from src.utils.window_detector import has_tab_overlapping_band, is_browser_behind_notch_hwnd
 from src.sources.adb_source import AdbSource
 from src.sources.audio_recognizer import AudioLoopbackRecognizer
 from src.sources.smtc_source import SmtcSource, get_smtc_track_sync
@@ -178,6 +178,16 @@ def test_windows_notifications_parser() -> None:
     assert generic_name == "AppPrueba"
 
     assert isinstance(is_browser_behind_notch_hwnd(0), bool)
+
+    # Tab overlap geometry tests (1920px wide screen, collapsed notch centered ~827..1093)
+    edge_3_tabs = [(32, 0, 288, 41), (271, 0, 527, 41), (510, 0, 766, 41)]
+    assert not has_tab_overlapping_band(edge_3_tabs, 827, 1093, -12, 48)
+    edge_4_tabs = edge_3_tabs + [(750, 0, 1006, 41)]
+    assert has_tab_overlapping_band(edge_4_tabs, 827, 1093, -12, 48)
+    explorer_4_tabs = [(8, 0, 248, 32), (248, 0, 488, 32), (488, 0, 728, 32), (724, 0, 972, 32)]
+    assert has_tab_overlapping_band(explorer_4_tabs, 827, 1093, -12, 48)
+    lower_page_tabs = [(850, 300, 1050, 340)]
+    assert not has_tab_overlapping_band(lower_page_tabs, 827, 1093, -12, 48)
 
     t_str = filetime_to_local_str(134417394439058444, clock_24h=True)
     assert ":" in t_str

@@ -259,6 +259,7 @@ def main() -> int:
     def shutdown() -> None:
         controller.stop()
         notif_monitor.stop()
+        notch.stop_watchers()
         floating_lyrics.hide()
         tray.hide()
         app.quit()

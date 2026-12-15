@@ -1,11 +1,25 @@
-"""Win32 helper to detect whether a web browser's top tab bar sits behind the notch."""
+"""Win32 + UIA watcher to detect when a window's actual tabs overlap the notch."""
 
 from __future__ import annotations
 
 import ctypes
 from ctypes import wintypes
 import os
+from pathlib import Path
+import tempfile
+import threading
+import time
 from typing import Optional
+
+from PySide6.QtCore import QObject, Signal
+
+try:
+    import comtypes
+    import comtypes.client
+
+    _COMTYPES_AVAILABLE = True
+except Exception:
+    _COMTYPES_AVAILABLE = False
 
 BROWSER_EXES: frozenset[str] = frozenset(
     {
@@ -23,12 +37,25 @@ BROWSER_EXES: frozenset[str] = frozenset(
     }
 )
 
+TABBED_APP_EXES: frozenset[str] = BROWSER_EXES | frozenset(
+    {
+        "explorer.exe",
+        "windowsterminal.exe",
+        "notepad.exe",
+    }
+)
+
 _GWL_EXSTYLE = -20
 _WS_EX_TRANSPARENT = 0x00000020
 _WS_EX_TOOLWINDOW = 0x00000080
 _WS_EX_TOPMOST = 0x00000008
 _DWMWA_CLOAKED = 14
 _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+
+_UIA_CONTROL_TYPE_PROP_ID = 30003
+_UIA_TAB_CONTROL_TYPE_ID = 50018
+_UIA_TAB_ITEM_CONTROL_TYPE_ID = 50019
+_TREE_SCOPE_SUBTREE = 4
 
 _WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
@@ -135,25 +162,44 @@ def _get_exe_name_for_pid(pid: int) -> str:
         _KERNEL32.CloseHandle(handle)
 
 
-def is_browser_behind_notch_hwnd(notch_hwnd: int, own_pid: Optional[int] = None) -> bool:
-    """Return True if the topmost visible desktop window behind the notch's top-center edge is a browser."""
+def has_tab_overlapping_band(
+    tab_rects: list[tuple[int, int, int, int]],
+    band_left: int,
+    band_right: int,
+    band_top: int,
+    band_bottom: int,
+) -> bool:
+    """Return True if any tab rectangle physically overlaps the collapsed notch footprint."""
+    for l, t, r, b in tab_rects:
+        if r <= l or b <= t:
+            continue
+        if t <= band_bottom and b >= band_top and r > band_left and l < band_right:
+            return True
+    return False
+
+
+def find_topmost_tabbed_window_behind_notch(
+    notch_hwnd: int, own_pid: Optional[int] = None
+) -> tuple[int, str, tuple[int, int, int, int]]:
+    """Find the topmost tabbed desktop window behind the notch's top-center edge."""
     if not notch_hwnd or not _ensure_win32_apis():
-        return False
+        return 0, "", (0, 0, 0, 0)
 
     try:
         notch_rect = wintypes.RECT()
         if not _USER32.GetWindowRect(wintypes.HWND(notch_hwnd), ctypes.byref(notch_rect)):
-            return False
+            return 0, "", (0, 0, 0, 0)
 
-        nx1, ny1, nx2, _ny2 = notch_rect.left, notch_rect.top, notch_rect.right, notch_rect.bottom
+        nbox = (notch_rect.left, notch_rect.top, notch_rect.right, notch_rect.bottom)
+        nx1, ny1, nx2, _ny2 = nbox
         if nx2 <= nx1:
-            return False
+            return 0, "", nbox
 
         center_x = (nx1 + nx2) // 2
         top_y = ny1
         my_pid = own_pid if own_pid is not None else os.getpid()
 
-        result = [False]
+        found: list[tuple[int, str]] = [(0, "")]
 
         def _enum_cb(hwnd: int, _lparam: int) -> bool:
             if int(hwnd) == int(notch_hwnd):
@@ -181,7 +227,6 @@ def is_browser_behind_notch_hwnd(notch_hwnd: int, own_pid: Optional[int] = None)
             if w < 300 or h < 150:
                 return True
 
-            # Covers the top-center tab-strip band where BentoBar sits
             if rect.left <= center_x <= rect.right and rect.top <= top_y + 24 and rect.bottom > top_y + 120:
                 cls_buf = ctypes.create_unicode_buffer(64)
                 _USER32.GetClassNameW(hwnd, cls_buf, 64)
@@ -189,13 +234,181 @@ def is_browser_behind_notch_hwnd(notch_hwnd: int, own_pid: Optional[int] = None)
                     return True
 
                 exe = _get_exe_name_for_pid(int(pid.value))
-                result[0] = exe in BROWSER_EXES
-                return False  # Stop on the first occluding normal window in Z-order
+                if exe in TABBED_APP_EXES:
+                    found[0] = (int(hwnd), exe)
+                return False
 
             return True
 
         cb = _WNDENUMPROC(_enum_cb)
         _USER32.EnumWindows(cb, 0)
-        return bool(result[0])
+        return found[0][0], found[0][1], nbox
     except Exception:
-        return False
+        return 0, "", (0, 0, 0, 0)
+
+
+def is_browser_behind_notch_hwnd(notch_hwnd: int, own_pid: Optional[int] = None) -> bool:
+    """Return True if the topmost visible desktop window behind the notch is a tabbed browser/app."""
+    hwnd, _exe, _box = find_topmost_tabbed_window_behind_notch(notch_hwnd, own_pid=own_pid)
+    return hwnd != 0
+
+
+class TabOverlapWatcher(QObject):
+    """Background UIA watcher checking whether an actual tab sits behind the collapsed notch."""
+
+    overlap_changed = Signal(bool)
+
+    def __init__(self, enabled: bool = True, parent: Optional[QObject] = None) -> None:
+        super().__init__(parent)
+        self._enabled = bool(enabled)
+        self._notch_hwnd = 0
+        self._collapsed_width_phys = 220
+        self._running = False
+        self._thread: Optional[threading.Thread] = None
+        self._lock = threading.Lock()
+        self._last_overlap = False
+
+        self._uia_mod = None
+        self._uia = None
+        self._cond_tab = None
+        self._cond_tabitem = None
+        self._tab_ctl_cache: dict[int, tuple[object | None, float]] = {}
+
+    def start(self) -> None:
+        if self._running or os.name != "nt" or not _COMTYPES_AVAILABLE:
+            return
+        self._running = True
+        self._thread = threading.Thread(target=self._loop, name="TabOverlapWatcher", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._running = False
+        if self._thread and self._thread.is_alive():
+            self._thread.join(timeout=1.5)
+
+    def set_enabled(self, enabled: bool) -> None:
+        with self._lock:
+            self._enabled = bool(enabled)
+            if not self._enabled and self._last_overlap:
+                self._last_overlap = False
+                self.overlap_changed.emit(False)
+
+    def set_notch_params(self, notch_hwnd: int, collapsed_width_phys: int) -> None:
+        with self._lock:
+            self._notch_hwnd = int(notch_hwnd or 0)
+            self._collapsed_width_phys = max(140, int(collapsed_width_phys))
+
+    def _init_com_uia(self) -> bool:
+        if not _COMTYPES_AVAILABLE:
+            return False
+        try:
+            comtypes.CoInitialize()
+        except Exception:
+            pass
+        try:
+            gen_dir = Path(tempfile.gettempdir()) / "nusa_comtypes_gen"
+            gen_dir.mkdir(parents=True, exist_ok=True)
+            comtypes.client.gen_dir = str(gen_dir)
+            self._uia_mod = comtypes.client.GetModule("UIAutomationCore.dll")
+            self._uia = comtypes.client.CreateObject(
+                "{ff48dba4-60ef-4201-aa87-54103eef594e}",
+                interface=self._uia_mod.IUIAutomation,
+            )
+            self._cond_tab = self._uia.CreatePropertyCondition(
+                _UIA_CONTROL_TYPE_PROP_ID, _UIA_TAB_CONTROL_TYPE_ID
+            )
+            self._cond_tabitem = self._uia.CreatePropertyCondition(
+                _UIA_CONTROL_TYPE_PROP_ID, _UIA_TAB_ITEM_CONTROL_TYPE_ID
+            )
+            return True
+        except Exception:
+            self._uia = None
+            return False
+
+    def _get_tab_strip_element(self, hwnd: int):
+        now = time.monotonic()
+        cached = self._tab_ctl_cache.get(hwnd)
+        if cached is not None:
+            el, ts = cached
+            if el is not None:
+                return el
+            if (now - ts) < 5.0:
+                return None
+
+        if len(self._tab_ctl_cache) >= 16:
+            oldest_key = min(self._tab_ctl_cache.keys(), key=lambda k: self._tab_ctl_cache[k][1])
+            self._tab_ctl_cache.pop(oldest_key, None)
+
+        try:
+            win_el = self._uia.ElementFromHandle(hwnd)
+            if not win_el:
+                self._tab_ctl_cache[hwnd] = (None, now)
+                return None
+            tab_ctl = win_el.FindFirst(_TREE_SCOPE_SUBTREE, self._cond_tab)
+            self._tab_ctl_cache[hwnd] = (tab_ctl, now)
+            return tab_ctl
+        except Exception:
+            self._tab_ctl_cache[hwnd] = (None, now)
+            return None
+
+    def _query_top_tab_rects(self, target_hwnd: int, top_y: int) -> list[tuple[int, int, int, int]]:
+        rects: list[tuple[int, int, int, int]] = []
+        for attempt in range(2):
+            tab_ctl = self._get_tab_strip_element(target_hwnd)
+            if tab_ctl is None:
+                return rects
+            try:
+                arr = tab_ctl.FindAll(_TREE_SCOPE_SUBTREE, self._cond_tabitem)
+                if not arr:
+                    return rects
+                for i in range(arr.Length):
+                    item = arr.GetElement(i)
+                    br = item.CurrentBoundingRectangle
+                    if br.right > br.left and br.bottom > br.top and br.top <= top_y + 60:
+                        rects.append((int(br.left), int(br.top), int(br.right), int(br.bottom)))
+                return rects
+            except Exception:
+                self._tab_ctl_cache.pop(target_hwnd, None)
+                if attempt == 0:
+                    continue
+        return rects
+
+    def _loop(self) -> None:
+        if not self._init_com_uia():
+            return
+        try:
+            while self._running:
+                with self._lock:
+                    enabled = self._enabled
+                    notch_hwnd = self._notch_hwnd
+                    collapsed_w = self._collapsed_width_phys
+
+                if not enabled or notch_hwnd == 0:
+                    overlap = False
+                else:
+                    target_hwnd, _exe, nbox = find_topmost_tabbed_window_behind_notch(notch_hwnd)
+                    if target_hwnd == 0:
+                        overlap = False
+                    else:
+                        nx1, ny1, nx2, _ny2 = nbox
+                        center_x = (nx1 + nx2) // 2
+                        half_w = max(90, collapsed_w // 2)
+                        band_left = center_x - half_w - 6
+                        band_right = center_x + half_w + 6
+                        band_top = ny1 - 12
+                        band_bottom = ny1 + 48
+                        tab_rects = self._query_top_tab_rects(target_hwnd, ny1)
+                        overlap = has_tab_overlapping_band(
+                            tab_rects, band_left, band_right, band_top, band_bottom
+                        )
+
+                if overlap != self._last_overlap:
+                    self._last_overlap = overlap
+                    self.overlap_changed.emit(overlap)
+
+                time.sleep(0.45)
+        finally:
+            try:
+                comtypes.CoUninitialize()
+            except Exception:
+                pass
