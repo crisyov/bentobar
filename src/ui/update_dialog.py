@@ -7,12 +7,13 @@ import sys
 import threading
 from typing import Optional
 
-from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
     QLabel,
+    QProgressBar,
     QPushButton,
     QSizePolicy,
     QTextEdit,
@@ -35,6 +36,7 @@ class UpdateDialog(QDialog):
 
     _check_done = Signal(object)     # UpdateInfo
     _progress_signal = Signal(str)
+    _percent_signal = Signal(int)
     _install_done = Signal(bool, str)
     restart_app_requested = Signal()
 
@@ -45,6 +47,7 @@ class UpdateDialog(QDialog):
 
         self._check_done.connect(self._on_check_done)
         self._progress_signal.connect(self._on_progress)
+        self._percent_signal.connect(self._on_percent)
         self._install_done.connect(self._on_install_done)
 
         self.setWindowTitle("Actualizaciones — BentoBar")
@@ -84,6 +87,27 @@ class UpdateDialog(QDialog):
         self._status_lbl.setWordWrap(True)
         layout.addWidget(self._status_lbl)
 
+        self._progress_bar = QProgressBar(self)
+        self._progress_bar.setFixedHeight(14)
+        self._progress_bar.setRange(0, 100)
+        self._progress_bar.setValue(0)
+        self._progress_bar.setTextVisible(False)
+        self._progress_bar.setStyleSheet(
+            """
+            QProgressBar {
+                background-color: #1C1C24;
+                border: 1px solid #2A2A34;
+                border-radius: 7px;
+            }
+            QProgressBar::chunk {
+                background-color: #5CE1A6;
+                border-radius: 6px;
+            }
+            """
+        )
+        self._progress_bar.hide()
+        layout.addWidget(self._progress_bar)
+
         self._notes_box = QTextEdit(self)
         self._notes_box.setReadOnly(True)
         self._notes_box.setMinimumHeight(170)
@@ -104,10 +128,10 @@ class UpdateDialog(QDialog):
         self._install_btn.setEnabled(False)
         self._install_btn.clicked.connect(self._start_install)
 
-        close_btn = QPushButton("Cerrar", self)
-        close_btn.clicked.connect(self.accept)
+        self._close_btn = QPushButton("Cerrar", self)
+        self._close_btn.clicked.connect(self.accept)
 
-        for btn in (self._github_btn, self._recheck_btn, self._install_btn, close_btn):
+        for btn in (self._github_btn, self._recheck_btn, self._install_btn, self._close_btn):
             btn.setMinimumHeight(34)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
@@ -116,7 +140,7 @@ class UpdateDialog(QDialog):
         row.addWidget(self._recheck_btn)
         row.addStretch(1)
         row.addWidget(self._install_btn)
-        row.addWidget(close_btn)
+        row.addWidget(self._close_btn)
         layout.addLayout(row)
 
         self._start_check()
@@ -156,6 +180,11 @@ class UpdateDialog(QDialog):
             return
         self._install_btn.setEnabled(False)
         self._recheck_btn.setEnabled(False)
+        self._close_btn.setEnabled(False)
+        self._progress_bar.setRange(0, 0)
+        self._progress_bar.show()
+        self._status_lbl.setStyleSheet("color: #5CE1A6; font-size: 12.5px; font-weight: 600;")
+        self._status_lbl.setText("Iniciando descarga...")
         info = self._info
 
         def worker() -> None:
@@ -163,27 +192,46 @@ class UpdateDialog(QDialog):
                 info,
                 self._project_root,
                 on_progress=self._progress_signal.emit,
+                on_percent=self._percent_signal.emit,
             )
             self._install_done.emit(ok, msg)
 
         threading.Thread(target=worker, daemon=True).start()
 
     def _on_progress(self, msg: str) -> None:
-        self._status_lbl.setStyleSheet("color: #D4D4DC; font-size: 12px;")
+        self._status_lbl.setStyleSheet("color: #5CE1A6; font-size: 12.5px; font-weight: 600;")
         self._status_lbl.setText(msg)
+
+    def _on_percent(self, pct: int) -> None:
+        self._progress_bar.show()
+        if pct < 0:
+            if self._progress_bar.maximum() != 0:
+                self._progress_bar.setRange(0, 0)
+            return
+        if self._progress_bar.maximum() == 0:
+            self._progress_bar.setRange(0, 100)
+        self._progress_bar.setValue(min(100, max(0, pct)))
 
     def _on_install_done(self, ok: bool, msg: str) -> None:
         if ok:
-            self._status_lbl.setStyleSheet("color: #5CE1A6; font-size: 12px; font-weight: 600;")
+            self._progress_bar.setRange(0, 100)
+            self._progress_bar.setValue(100)
+            self._progress_bar.show()
+            self._status_lbl.setStyleSheet("color: #5CE1A6; font-size: 12.5px; font-weight: 600;")
             self._status_lbl.setText(msg)
             relaunch_app(self._project_root)
-            self.accept()
-            self.restart_app_requested.emit()
+            QTimer.singleShot(900, self._finish_and_restart)
         else:
-            self._status_lbl.setStyleSheet("color: #FF6B6B; font-size: 12px;")
+            self._progress_bar.hide()
+            self._status_lbl.setStyleSheet("color: #FF6B6B; font-size: 12.5px;")
             self._status_lbl.setText(msg)
             self._recheck_btn.setEnabled(True)
             self._install_btn.setEnabled(True)
+            self._close_btn.setEnabled(True)
+
+    def _finish_and_restart(self) -> None:
+        self.accept()
+        self.restart_app_requested.emit()
 
     def _open_github(self) -> None:
         url = (self._info.release_url if self._info and self._info.release_url else f"https://github.com/{GITHUB_REPO}/releases")

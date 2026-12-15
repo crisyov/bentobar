@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import io
 import math
+import os
+from pathlib import Path
 import struct
+import subprocess
 import sys
+import tempfile
 import wave
 
 import numpy as np
@@ -14,7 +18,7 @@ from src.lyrics.lrc_parser import find_active_line_index, parse_lrc
 from src.lyrics.lrclib_client import LrcLibClient, clean_track_title
 from src.lyrics.romanizer import romanize_line
 from src.models import NotificationItem
-from src.utils.updater import parse_version
+from src.utils.updater import _clean_subprocess_env, build_swap_ps1_script, parse_version
 from src.utils.window_detector import is_browser_behind_notch_hwnd
 from src.sources.adb_source import AdbSource
 from src.sources.audio_recognizer import AudioLoopbackRecognizer
@@ -237,7 +241,65 @@ def test_updater_version_parsing() -> None:
     assert parse_version("v1.0.0") == (1, 0, 0)
     assert parse_version("v1.2.10") > parse_version("1.2.2")
     assert parse_version("2.0.0") > parse_version("v1.9.9")
-    print("[PASS] GitHub updater version parsing")
+
+    old_mei = os.environ.get("_MEIPASS2")
+    old_pyi = os.environ.get("_PYI_ARCHIVE_FILE")
+    try:
+        os.environ["_MEIPASS2"] = "C:\\Temp\\_MEI123"
+        os.environ["_PYI_ARCHIVE_FILE"] = "C:\\Temp\\BentoBar.exe"
+        cleaned = _clean_subprocess_env()
+        assert "_MEIPASS2" not in cleaned
+        assert "_PYI_ARCHIVE_FILE" not in cleaned
+    finally:
+        if old_mei is None:
+            os.environ.pop("_MEIPASS2", None)
+        else:
+            os.environ["_MEIPASS2"] = old_mei
+        if old_pyi is None:
+            os.environ.pop("_PYI_ARCHIVE_FILE", None)
+        else:
+            os.environ["_PYI_ARCHIVE_FILE"] = old_pyi
+
+    with tempfile.TemporaryDirectory() as td:
+        td_path = Path(td)
+        target_bin = td_path / "BentoBar.exe"
+        new_bin = td_path / "BentoBar_new.exe"
+        log_file = td_path / "swap.log"
+        ps1_file = td_path / "swap.ps1"
+        target_bin.write_bytes(b"OLD_VERSION")
+        new_bin.write_bytes(b"NEW_VERSION_DATA")
+        with open(ps1_file, "w", encoding="utf-8", newline="\r\n") as pf:
+            pf.write(build_swap_ps1_script())
+
+        res = subprocess.run(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                str(ps1_file),
+                "-OldPid",
+                "999999",
+                "-NewExe",
+                str(new_bin),
+                "-TargetExe",
+                str(target_bin),
+                "-LogFile",
+                str(log_file),
+                "-SkipLaunch",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        assert res.returncode == 0, f"Swap PS1 failed: {res.stderr}"
+        assert target_bin.read_bytes() == b"NEW_VERSION_DATA"
+        assert not new_bin.exists()
+        assert not ps1_file.exists()
+        assert "Replaced executable" in log_file.read_text(encoding="utf-8")
+
+    print("[PASS] GitHub updater version parsing & PowerShell EXE swapper")
 
 
 if __name__ == "__main__":
