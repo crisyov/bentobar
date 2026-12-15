@@ -19,14 +19,7 @@ import xml.etree.ElementTree as ET
 from PySide6.QtCore import QObject, Signal
 
 from src.models import NotificationItem
-
-try:
-    import comtypes
-    import comtypes.client
-
-    _COMTYPES_AVAILABLE = True
-except Exception:
-    _COMTYPES_AVAILABLE = False
+from src.utils.uia_com import COMTYPES_AVAILABLE, init_thread_uia, uninit_thread_uia
 
 _EPOCH_DIFF_100NS = 116444736000000000
 _NOTIF_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings"
@@ -287,21 +280,15 @@ class _UiaNotificationHandler:
 
     def init_com_uia(self) -> bool:
         """Initialize COM + IUIAutomation on the current worker thread."""
-        if not _COMTYPES_AVAILABLE:
+        if not COMTYPES_AVAILABLE:
+            return False
+        uia_mod, uia, _err = init_thread_uia()
+        if uia_mod is None or uia is None:
+            self._uia = None
             return False
         try:
-            comtypes.CoInitialize()
-        except Exception:
-            pass
-        try:
-            gen_dir = Path(tempfile.gettempdir()) / "nusa_comtypes_gen"
-            gen_dir.mkdir(parents=True, exist_ok=True)
-            comtypes.client.gen_dir = str(gen_dir)
-            self._uia_mod = comtypes.client.GetModule("UIAutomationCore.dll")
-            self._uia = comtypes.client.CreateObject(
-                "{ff48dba4-60ef-4201-aa87-54103eef594e}",
-                interface=self._uia_mod.IUIAutomation,
-            )
+            self._uia_mod = uia_mod
+            self._uia = uia
             self._true_cond = self._uia.CreateTrueCondition()
             self._txt_cond = self._uia.CreatePropertyCondition(
                 self._uia_mod.UIA_ControlTypePropertyId,
@@ -318,11 +305,7 @@ class _UiaNotificationHandler:
 
     def uninit_com(self) -> None:
         self._uia = None
-        if _COMTYPES_AVAILABLE:
-            try:
-                comtypes.CoUninitialize()
-            except Exception:
-                pass
+        uninit_thread_uia()
 
     def _get_process_name_by_pid(self, pid: int) -> str:
         if not pid:

@@ -44,16 +44,21 @@ def _run_self_check(out_file: str = "") -> int:
     from src.lyrics.romanizer import romanize_line
     from src.sources.adb_source import find_adb_executable
     from src.sources.win_notifications import _UiaNotificationHandler
+    from src.utils.uia_com import uninit_thread_uia
+    from src.utils.window_detector import TabOverlapWatcher
 
     jp = romanize_line("夜に駆ける")
     kr = romanize_line("영원히")
     adb_path = find_adb_executable() or ""
     uia = _UiaNotificationHandler()
     uia_ok = uia.init_com_uia()
+    tab_watcher = TabOverlapWatcher()
+    tab_uia_ok = tab_watcher._init_com_uia()
     uia.uninit_com()
+    uninit_thread_uia()
 
-    ok = ("yoru" in jp) and (kr.lower() == "yeongwonhi") and bool(adb_path) and uia_ok
-    report = f"SELF_CHECK_OK={ok}\nJP={jp}\nKR={kr}\nADB={adb_path}\nUIA={uia_ok}\n"
+    ok = ("yoru" in jp) and (kr.lower() == "yeongwonhi") and bool(adb_path) and uia_ok and tab_uia_ok
+    report = f"SELF_CHECK_OK={ok}\nJP={jp}\nKR={kr}\nADB={adb_path}\nUIA={uia_ok}\nTAB_UIA={tab_uia_ok}\n"
     if out_file:
         Path(out_file).write_text(report, encoding="utf-8")
     else:

@@ -13,13 +13,7 @@ from typing import Optional
 
 from PySide6.QtCore import QObject, Signal
 
-try:
-    import comtypes
-    import comtypes.client
-
-    _COMTYPES_AVAILABLE = True
-except Exception:
-    _COMTYPES_AVAILABLE = False
+from src.utils.uia_com import COMTYPES_AVAILABLE, init_thread_uia, uninit_thread_uia
 
 BROWSER_EXES: frozenset[str] = frozenset(
     {
@@ -275,7 +269,7 @@ class TabOverlapWatcher(QObject):
         self._tab_ctl_cache: dict[int, tuple[object | None, float]] = {}
 
     def start(self) -> None:
-        if self._running or os.name != "nt" or not _COMTYPES_AVAILABLE:
+        if self._running or os.name != "nt" or not COMTYPES_AVAILABLE:
             return
         self._running = True
         self._thread = threading.Thread(target=self._loop, name="TabOverlapWatcher", daemon=True)
@@ -286,34 +280,52 @@ class TabOverlapWatcher(QObject):
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=1.5)
 
+    @property
+    def current_overlap(self) -> bool:
+        with self._lock:
+            return self._last_overlap
+
     def set_enabled(self, enabled: bool) -> None:
+        emit_false = False
         with self._lock:
             self._enabled = bool(enabled)
             if not self._enabled and self._last_overlap:
                 self._last_overlap = False
-                self.overlap_changed.emit(False)
+                emit_false = True
+        if emit_false:
+            self.overlap_changed.emit(False)
 
     def set_notch_params(self, notch_hwnd: int, collapsed_width_phys: int) -> None:
         with self._lock:
             self._notch_hwnd = int(notch_hwnd or 0)
             self._collapsed_width_phys = max(140, int(collapsed_width_phys))
 
-    def _init_com_uia(self) -> bool:
-        if not _COMTYPES_AVAILABLE:
-            return False
+    def _log_error_once(self, msg: str) -> None:
+        if getattr(self, "_logged_err", False):
+            return
+        self._logged_err = True
         try:
-            comtypes.CoInitialize()
+            appdata = os.environ.get("APPDATA")
+            log_dir = (Path(appdata) / "BentoBar") if appdata else Path(tempfile.gettempdir())
+            log_dir.mkdir(parents=True, exist_ok=True)
+            log_file = log_dir / "tab_watcher.log"
+            log_file.write_text(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n", encoding="utf-8")
         except Exception:
             pass
+
+    def _init_com_uia(self) -> bool:
+        if not COMTYPES_AVAILABLE:
+            self._log_error_once("COMTYPES_AVAILABLE=False")
+            return False
+        uia_mod, uia, err = init_thread_uia()
+        if uia_mod is None or uia is None:
+            self._uia = None
+            if err:
+                self._log_error_once(f"init_thread_uia failed: {err}")
+            return False
         try:
-            gen_dir = Path(tempfile.gettempdir()) / "nusa_comtypes_gen"
-            gen_dir.mkdir(parents=True, exist_ok=True)
-            comtypes.client.gen_dir = str(gen_dir)
-            self._uia_mod = comtypes.client.GetModule("UIAutomationCore.dll")
-            self._uia = comtypes.client.CreateObject(
-                "{ff48dba4-60ef-4201-aa87-54103eef594e}",
-                interface=self._uia_mod.IUIAutomation,
-            )
+            self._uia_mod = uia_mod
+            self._uia = uia
             self._cond_tab = self._uia.CreatePropertyCondition(
                 _UIA_CONTROL_TYPE_PROP_ID, _UIA_TAB_CONTROL_TYPE_ID
             )
@@ -321,18 +333,19 @@ class TabOverlapWatcher(QObject):
                 _UIA_CONTROL_TYPE_PROP_ID, _UIA_TAB_ITEM_CONTROL_TYPE_ID
             )
             return True
-        except Exception:
+        except Exception as exc:
             self._uia = None
+            self._log_error_once(f"CreatePropertyCondition failed: {type(exc).__name__}: {exc}")
             return False
 
-    def _get_tab_strip_element(self, hwnd: int):
+    def _get_tab_strip_element(self, hwnd: int, top_y: int):
         now = time.monotonic()
         cached = self._tab_ctl_cache.get(hwnd)
         if cached is not None:
             el, ts = cached
             if el is not None:
                 return el
-            if (now - ts) < 5.0:
+            if (now - ts) < 2.0:
                 return None
 
         if len(self._tab_ctl_cache) >= 16:
@@ -344,9 +357,25 @@ class TabOverlapWatcher(QObject):
             if not win_el:
                 self._tab_ctl_cache[hwnd] = (None, now)
                 return None
-            tab_ctl = win_el.FindFirst(_TREE_SCOPE_SUBTREE, self._cond_tab)
-            self._tab_ctl_cache[hwnd] = (tab_ctl, now)
-            return tab_ctl
+            tabs = win_el.FindAll(_TREE_SCOPE_SUBTREE, self._cond_tab)
+            best_ctl = None
+            best_score = None
+            if tabs:
+                for i in range(tabs.Length):
+                    cand = tabs.GetElement(i)
+                    try:
+                        br = cand.CurrentBoundingRectangle
+                    except Exception:
+                        continue
+                    if br.right > br.left and br.bottom > top_y and br.top <= top_y + 60:
+                        score = (int(br.top), -(int(br.right) - int(br.left)))
+                        if best_score is None or score < best_score:
+                            best_score = score
+                            best_ctl = cand
+                if best_ctl is None and tabs.Length > 0:
+                    best_ctl = tabs.GetElement(0)
+            self._tab_ctl_cache[hwnd] = (best_ctl, now)
+            return best_ctl
         except Exception:
             self._tab_ctl_cache[hwnd] = (None, now)
             return None
@@ -354,12 +383,15 @@ class TabOverlapWatcher(QObject):
     def _query_top_tab_rects(self, target_hwnd: int, top_y: int) -> list[tuple[int, int, int, int]]:
         rects: list[tuple[int, int, int, int]] = []
         for attempt in range(2):
-            tab_ctl = self._get_tab_strip_element(target_hwnd)
+            tab_ctl = self._get_tab_strip_element(target_hwnd, top_y)
             if tab_ctl is None:
                 return rects
             try:
                 arr = tab_ctl.FindAll(_TREE_SCOPE_SUBTREE, self._cond_tabitem)
-                if not arr:
+                if not arr or arr.Length == 0:
+                    self._tab_ctl_cache.pop(target_hwnd, None)
+                    if attempt == 0:
+                        continue
                     return rects
                 for i in range(arr.Length):
                     item = arr.GetElement(i)
@@ -374,41 +406,54 @@ class TabOverlapWatcher(QObject):
         return rects
 
     def _loop(self) -> None:
-        if not self._init_com_uia():
+        inited = False
+        for _ in range(5):
+            if not self._running:
+                return
+            if self._init_com_uia():
+                inited = True
+                break
+            time.sleep(1.0)
+        if not inited:
             return
         try:
             while self._running:
-                with self._lock:
-                    enabled = self._enabled
-                    notch_hwnd = self._notch_hwnd
-                    collapsed_w = self._collapsed_width_phys
+                try:
+                    with self._lock:
+                        enabled = self._enabled
+                        notch_hwnd = self._notch_hwnd
+                        collapsed_w = self._collapsed_width_phys
 
-                if not enabled or notch_hwnd == 0:
-                    overlap = False
-                else:
-                    target_hwnd, _exe, nbox = find_topmost_tabbed_window_behind_notch(notch_hwnd)
-                    if target_hwnd == 0:
+                    if not enabled or notch_hwnd == 0:
                         overlap = False
                     else:
-                        nx1, ny1, nx2, _ny2 = nbox
-                        center_x = (nx1 + nx2) // 2
-                        half_w = max(90, collapsed_w // 2)
-                        band_left = center_x - half_w - 6
-                        band_right = center_x + half_w + 6
-                        band_top = ny1 - 12
-                        band_bottom = ny1 + 48
-                        tab_rects = self._query_top_tab_rects(target_hwnd, ny1)
-                        overlap = has_tab_overlapping_band(
-                            tab_rects, band_left, band_right, band_top, band_bottom
-                        )
+                        target_hwnd, _exe, nbox = find_topmost_tabbed_window_behind_notch(notch_hwnd)
+                        if target_hwnd == 0:
+                            overlap = False
+                        else:
+                            nx1, ny1, nx2, _ny2 = nbox
+                            center_x = (nx1 + nx2) // 2
+                            half_w = max(90, collapsed_w // 2)
+                            band_left = center_x - half_w - 6
+                            band_right = center_x + half_w + 6
+                            band_top = ny1 - 12
+                            band_bottom = ny1 + 48
+                            tab_rects = self._query_top_tab_rects(target_hwnd, ny1)
+                            overlap = has_tab_overlapping_band(
+                                tab_rects, band_left, band_right, band_top, band_bottom
+                            )
 
-                if overlap != self._last_overlap:
-                    self._last_overlap = overlap
-                    self.overlap_changed.emit(overlap)
+                    changed = False
+                    with self._lock:
+                        if overlap != self._last_overlap:
+                            self._last_overlap = overlap
+                            changed = True
+                    if changed:
+                        self.overlap_changed.emit(overlap)
+                except Exception as exc:
+                    self._log_error_once(f"scan loop error: {type(exc).__name__}: {exc}")
 
                 time.sleep(0.45)
         finally:
-            try:
-                comtypes.CoUninitialize()
-            except Exception:
-                pass
+            self._uia = None
+            uninit_thread_uia()
