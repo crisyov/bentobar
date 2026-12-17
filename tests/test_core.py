@@ -357,6 +357,44 @@ def test_updater_version_parsing() -> None:
     print("[PASS] GitHub updater version parsing & PowerShell EXE swapper")
 
 
+def test_visualizer_and_spectrum() -> None:
+    from PySide6.QtWidgets import QApplication
+    from src.ui.widgets import MusicVisualizerWidget
+
+    zeros = AudioLoopbackRecognizer._compute_spectrum_bands(np.array([], dtype=np.float32), 48000, 16)
+    assert len(zeros) == 16 and all(v == 0.0 for v in zeros)
+
+    t = np.linspace(0, 0.05, 2400, endpoint=False)
+    sine = (np.sin(2 * math.pi * 440.0 * t) * 0.6).astype(np.float32)
+    bands = AudioLoopbackRecognizer._compute_spectrum_bands(sine, 48000, 16)
+    assert len(bands) == 16
+    assert all(0.0 <= b <= 1.0 for b in bands)
+    assert max(bands) > 0.1, f"Expected non-zero spectrum energy, got {bands}"
+
+    _ = QApplication.instance() or QApplication([])
+    viz = MusicVisualizerWidget(num_bars=32)
+
+    # Playing with live FFT audio
+    viz.setSpectrum(bands, rms=0.25, playing=True)
+    viz._last_tick -= 0.04
+    bars = viz.stepFrame()
+    assert len(bars) == 32
+    assert max(bars) > 0.1, f"Expected active visualizer bars, got max={max(bars)}"
+    assert len(viz.sampleBars(11)) == 11
+    assert viz.isAnimating()
+
+    # Playing without PC loopback audio (organic wave fallback)
+    viz_fb = MusicVisualizerWidget(num_bars=32)
+    viz_fb.setSpectrum([0.0] * 16, rms=0.0, playing=True)
+    viz_fb._last_tick -= 0.04
+    bars_fb = viz_fb.stepFrame()
+    assert len(bars_fb) == 32
+    assert max(bars_fb) > 0.1, f"Expected organic fallback wave, got max={max(bars_fb)}"
+    assert len(viz_fb.sampleBars(11)) == 11
+    assert viz_fb.isAnimating()
+    print(f"[PASS] 16-band FFT & minimalist 32/11-bar visualizer (peak={max(bars):.2f})")
+
+
 if __name__ == "__main__":
     test_lrc_parser_and_offset()
     test_adb_parser()
@@ -366,6 +404,7 @@ if __name__ == "__main__":
     test_romanizer()
     test_updater_version_parsing()
     test_phone_audio_bridge_components()
+    test_visualizer_and_spectrum()
     test_lrclib_live_fetch()
     test_cover_art_metadata_fetch()
     print("ALL_CORE_TESTS_PASSED")

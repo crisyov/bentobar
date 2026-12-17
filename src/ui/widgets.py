@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+import time
 from typing import Optional
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
@@ -9,6 +11,7 @@ from PySide6.QtGui import (
     QColor,
     QFont,
     QFontMetrics,
+    QLinearGradient,
     QPainter,
     QPainterPath,
     QPen,
@@ -202,7 +205,18 @@ class EqualizerWidget(QWidget):
         self.setFixedSize(18, 14)
 
     def setLevels(self, bands: list[float], active: bool) -> None:
-        if len(bands) >= 4:
+        n = len(bands)
+        if n >= 8:
+            step = n / 4.0
+            reduced: list[float] = []
+            for i in range(4):
+                start = int(i * step)
+                end = max(start + 1, int((i + 1) * step))
+                chunk = bands[start:end]
+                avg = sum(float(v) for v in chunk) / max(1, len(chunk))
+                reduced.append(max(0.08, min(1.0, avg)))
+            self._bands = reduced
+        elif n >= 4:
             self._bands = [max(0.08, min(1.0, float(b))) for b in bands[:4]]
         self._active = active
         self.update()
@@ -230,6 +244,145 @@ class EqualizerWidget(QWidget):
             color = self._accent if self._active else QColor(150, 150, 160, 140)
             painter.setBrush(color)
             painter.drawRoundedRect(QRectF(x, y, bar_w, bh), 1.3, 1.3)
+
+
+class MusicVisualizerWidget(QWidget):
+    """Minimalist 32-bar symmetric white spectrum visualizer with soft glow."""
+
+    def __init__(self, num_bars: int = 32, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._num_bars = max(8, int(num_bars))
+        self._raw_bands: list[float] = [0.0] * 16
+        self._rms: float = 0.0
+        self._playing: bool = False
+        self._bars: list[float] = [0.0] * self._num_bars
+        self._last_tick: float = time.monotonic()
+        self.setFixedHeight(30)
+
+    def setSpectrum(self, bands: list[float], rms: float, playing: bool) -> None:
+        if bands:
+            self._raw_bands = [max(0.0, min(1.0, float(v))) for v in bands]
+        self._rms = max(0.0, float(rms))
+        self._playing = bool(playing)
+
+    def setPlaying(self, playing: bool) -> None:
+        self._playing = bool(playing)
+
+    def isAnimating(self) -> bool:
+        return self._playing or self._rms > 0.0022 or max(self._bars, default=0.0) > 0.02
+
+    def stepFrame(self) -> list[float]:
+        now = time.monotonic()
+        dt = min(0.08, max(0.004, now - self._last_tick))
+        self._last_tick = now
+
+        n = self._num_bars
+        half = (n + 1) // 2
+        targets = [0.0] * n
+
+        if self._rms > 0.0022 and self._raw_bands:
+            m = len(self._raw_bands)
+            for j in range(half):
+                pos = (j / max(1, half - 1)) * max(0, m - 1)
+                idx0 = int(pos)
+                idx1 = min(m - 1, idx0 + 1)
+                frac = pos - idx0
+                raw_val = self._raw_bands[idx0] * (1.0 - frac) + self._raw_bands[idx1] * frac
+                edge_boost = 1.15 - 0.30 * (j / max(1, half - 1))
+                v = min(1.0, max(0.06, raw_val * edge_boost))
+                targets[j] = v
+                targets[n - 1 - j] = v
+        elif self._playing:
+            t = now
+            for j in range(half):
+                u = j / max(1, half - 1)
+                w1 = 0.5 + 0.5 * math.sin(t * 4.2 + u * 6.4)
+                w2 = 0.5 + 0.5 * math.sin(t * 2.7 - u * 4.1 + 1.1)
+                w3 = 0.5 + 0.5 * math.sin(t * 6.1 + u * 9.0 + 0.5)
+                shape = 1.0 - 0.35 * math.sin(u * math.pi)
+                v = (0.16 + 0.60 * (0.45 * w1 + 0.35 * w2 + 0.20 * w3)) * shape
+                v = min(0.84, max(0.14, v))
+                targets[j] = v
+                targets[n - 1 - j] = v
+
+        rise_alpha = 1.0 - math.exp(-18.0 * dt)
+        fall_alpha = 1.0 - math.exp(-9.5 * dt)
+        for i in range(n):
+            cur = self._bars[i]
+            tgt = targets[i]
+            alpha = rise_alpha if tgt > cur else fall_alpha
+            nxt = cur + (tgt - cur) * alpha
+            self._bars[i] = 0.0 if (tgt == 0.0 and nxt < 0.008) else nxt
+
+        self.update()
+        return list(self._bars)
+
+    def sampleBars(self, count: int) -> list[float]:
+        """Resample current smoothed bars down to `count` symmetric bars."""
+        if count <= 0:
+            return []
+        src_n = len(self._bars)
+        if src_n == 0:
+            return [0.0] * count
+        if count == src_n:
+            return list(self._bars)
+        out: list[float] = []
+        step = src_n / float(count)
+        for i in range(count):
+            start = int(i * step)
+            end = max(start + 1, int((i + 1) * step))
+            chunk = self._bars[start:end]
+            out.append(sum(chunk) / len(chunk))
+        return out
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        w = float(self.width())
+        h = float(self.height())
+        if w <= 16.0 or h <= 6.0:
+            return
+
+        base_y = h - 2.0
+        max_bar_h = max(4.0, base_y - 3.0)
+        pad_x = 8.0
+        avail_w = max(20.0, w - 2.0 * pad_x)
+
+        n = self._num_bars
+        unit = avail_w / max(1, 2 * n - 1)
+        bar_w = max(2.2, min(4.0, unit))
+        gap = max(2.0, (avail_w - n * bar_w) / max(1, n - 1))
+        total_w = n * bar_w + (n - 1) * gap
+        start_x = (w - total_w) / 2.0
+
+        # Subtle monochrome baseline
+        painter.setPen(QPen(QColor(255, 255, 255, 28), 1.0))
+        painter.drawLine(QPointF(start_x, base_y), QPointF(start_x + total_w, base_y))
+        painter.setPen(Qt.PenStyle.NoPen)
+
+        active = self._playing or self._rms > 0.0022
+        for i, level in enumerate(self._bars):
+            bh = max(2.2, max_bar_h * max(0.0, min(1.0, level)))
+            x = start_x + i * (bar_w + gap)
+            y = base_y - bh
+            radius = bar_w * 0.5
+
+            if level > 0.25:
+                painter.setBrush(QColor(255, 255, 255, 26))
+                painter.drawRoundedRect(
+                    QRectF(x - 1.2, max(0.5, y - 1.2), bar_w + 2.4, bh + 1.8),
+                    radius + 0.8,
+                    radius + 0.8,
+                )
+
+            grad = QLinearGradient(x, y, x, base_y)
+            top_alpha = 235 if active else 65
+            bot_alpha = 115 if active else 35
+            grad.setColorAt(0.0, QColor(255, 255, 255, top_alpha))
+            grad.setColorAt(1.0, QColor(255, 255, 255, bot_alpha))
+            painter.setBrush(grad)
+            painter.drawRoundedRect(QRectF(x, y, bar_w, bh), radius, radius)
 
 
 class NotchProgressBar(QWidget):

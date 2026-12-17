@@ -29,6 +29,7 @@ from src.ui.notifications_widget import NotificationBannerWidget, NotificationCe
 from src.ui.widgets import (
     EqualizerWidget,
     MarqueeLabel,
+    MusicVisualizerWidget,
     NotchProgressBar,
     NusaIconButton,
     RoundedCoverLabel,
@@ -78,11 +79,13 @@ class NusaNotchWindow(QWidget):
     audio_bridge_requested = Signal()
 
     CANVAS_W = 540
-    CANVAS_H = 510
+    CANVAS_H = 544
 
     EAR_W = 14
     STUB_W = 68
     STUB_H = 8
+    STUB_MUSIC_W = 86
+    STUB_MUSIC_H = 14
     COLLAPSED_IDLE_W = 192
     COLLAPSED_ACTIVE_W = 254
     COLLAPSED_H = 38
@@ -91,8 +94,8 @@ class NusaNotchWindow(QWidget):
     TOAST_W = 508
     TOAST_H = 114
     EXPANDED_W = 486
-    EXPANDED_H = 204
-    DRAWER_H = 476
+    EXPANDED_H = 238
+    DRAWER_H = 510
 
     def __init__(
         self,
@@ -347,6 +350,11 @@ class NusaNotchWindow(QWidget):
         mid_row.addLayout(meta_col, 1)
         el.addLayout(mid_row)
 
+        # Minimalist symmetric audio spectrum visualizer
+        self._visualizer = MusicVisualizerWidget(num_bars=32, parent=self._player_body)
+        self._visualizer.setFixedHeight(30)
+        el.addWidget(self._visualizer)
+
         # Progress bar row
         prog_row = QHBoxLayout()
         prog_row.setSpacing(10)
@@ -525,6 +533,11 @@ class NusaNotchWindow(QWidget):
         self._music_peek_timer.setInterval(4000)
         self._music_peek_timer.timeout.connect(self._on_music_peek_timeout)
 
+        # 30fps visualizer animation timer (auto-stops when idle)
+        self._viz_timer = QTimer(self)
+        self._viz_timer.setInterval(33)
+        self._viz_timer.timeout.connect(self._tick_visualizer)
+
     # ---- Public API ----
 
     def stop_watchers(self) -> None:
@@ -607,6 +620,8 @@ class NusaNotchWindow(QWidget):
             and track.track_key != "__listening__"
             and track.playback_state == PlaybackState.PLAYING
         )
+        self._visualizer.setPlaying(is_actively_playing)
+        self._ensure_viz_timer()
 
         if is_actively_playing:
             self._mark_activity()
@@ -627,6 +642,8 @@ class NusaNotchWindow(QWidget):
             if self._state == NotchState.HIDDEN_STUB:
                 if not (self._auto_hide_on_browser and self._browser_overlap_active):
                     self.set_state(NotchState.COLLAPSED)
+                else:
+                    self._set_targets_for_state(NotchState.HIDDEN_STUB)
         else:
             self._was_playing_for_peek = False
             self._sync_tab_watcher_params()
@@ -634,6 +651,8 @@ class NusaNotchWindow(QWidget):
                 self._music_peek_timer.stop()
                 self.set_state(self._collapse_target_state())
                 return
+            if self._state == NotchState.HIDDEN_STUB:
+                self._set_targets_for_state(NotchState.HIDDEN_STUB)
 
         if now_playing and self._state == NotchState.HIDDEN_STUB:
             if not (self._auto_hide_on_browser and self._browser_overlap_active):
@@ -656,8 +675,10 @@ class NusaNotchWindow(QWidget):
         self._lyrics_widget.setLyrics(lyrics)
 
     def update_spectrum(self, bands: list[float], rms: float) -> None:
-        active = self._has_active_track() and self._track.playback_state == PlaybackState.PLAYING
-        levels_active = active or rms > 0.0022
+        playing = self._is_music_playing()
+        levels_active = playing or rms > 0.0022
+        self._visualizer.setSpectrum(bands, rms, playing)
+        self._ensure_viz_timer()
         self._mini_eq.setLevels(bands, levels_active)
         self._peek_eq.setLevels(bands, levels_active)
 
@@ -741,6 +762,7 @@ class NusaNotchWindow(QWidget):
         self._bell_btn.setActive(state == NotchState.NOTIFICATIONS)
         self._update_visible_panels()
         self._set_targets_for_state(state)
+        self._ensure_viz_timer()
 
     def expand(self) -> None:
         self._mark_activity()
@@ -764,6 +786,28 @@ class NusaNotchWindow(QWidget):
 
     def _has_active_track(self) -> bool:
         return bool(self._track.title) and self._track.playback_state != PlaybackState.IDLE
+
+    def _is_music_playing(self) -> bool:
+        return self._has_active_track() and self._track.playback_state == PlaybackState.PLAYING
+
+    def _ensure_viz_timer(self) -> None:
+        if self._visualizer.isAnimating() and not self._viz_timer.isActive():
+            self._viz_timer.start()
+
+    def _tick_visualizer(self) -> None:
+        self._visualizer.stepFrame()
+        playing = self._is_music_playing()
+        anim_active = playing or self._visualizer._rms > 0.0022
+        bars4 = self._visualizer.sampleBars(4)
+        self._mini_eq.setLevels(bars4, anim_active)
+        self._peek_eq.setLevels(bars4, anim_active)
+        if self._state == NotchState.HIDDEN_STUB:
+            self.update()
+        if not self._visualizer.isAnimating():
+            self._viz_timer.stop()
+            if self._state == NotchState.HIDDEN_STUB:
+                self._set_targets_for_state(NotchState.HIDDEN_STUB)
+                self.update()
 
     def _target_screen_geometry(self) -> QRect:
         screens = QApplication.screens()
@@ -844,6 +888,8 @@ class NusaNotchWindow(QWidget):
 
     def _target_metrics_for_state(self, state: NotchState) -> tuple[float, float, float, float]:
         if state == NotchState.HIDDEN_STUB:
+            if self._is_music_playing():
+                return (float(self.STUB_MUSIC_W), float(self.STUB_MUSIC_H), 6.0, 6.0)
             return (float(self.STUB_W), float(self.STUB_H), 4.0, 5.0)
         if state == NotchState.COLLAPSED:
             return (float(self._collapsed_target_width_px()), float(self.COLLAPSED_H), 17.0, 11.0)
@@ -1237,12 +1283,38 @@ class NusaNotchWindow(QWidget):
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawPath(border)
 
-        # Tiny glowing indicator line inside the hidden stub so user knows where to hover
-        if self._state == NotchState.HIDDEN_STUB or h <= 14.0:
-            pill_w = min(26.0, max(12.0, (w - 2 * ear) * 0.45))
-            px = (self.CANVAS_W - pill_w) / 2.0
-            py = max(2.0, h - 4.0)
-            ind_color = QColor(self._unread_accent_color) if self._unread_count > 0 else QColor(255, 255, 255, 115)
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(ind_color)
-            painter.drawRoundedRect(QRectF(px, py, pill_w, 2.2), 1.1, 1.1)
+        # Tiny glowing indicator line OR minimalist wave inside the hidden stub
+        if self._state == NotchState.HIDDEN_STUB or h <= 16.0:
+            if self._is_music_playing() or (self._state == NotchState.HIDDEN_STUB and self._visualizer.isAnimating()):
+                mini_bars = self._visualizer.sampleBars(11)
+                n_bars = len(mini_bars)
+                bar_w = 2.0
+                gap = 2.0
+                total_w = n_bars * bar_w + (n_bars - 1) * gap
+                start_x = (self.CANVAS_W - total_w) / 2.0
+                base_y = h - 2.6
+                max_bh = max(3.5, h - 5.2)
+
+                painter.setPen(Qt.PenStyle.NoPen)
+                for i, level in enumerate(mini_bars):
+                    clamped = max(0.0, min(1.0, float(level)))
+                    bh = max(2.0, max_bh * clamped)
+                    x = start_x + i * (bar_w + gap)
+                    y = base_y - bh
+                    alpha = min(255, int(190 + 65 * clamped))
+                    painter.setBrush(QColor(255, 255, 255, alpha))
+                    painter.drawRoundedRect(QRectF(x, y, bar_w, bh), 1.0, 1.0)
+
+                if self._unread_count > 0:
+                    dot_x = start_x + total_w + 5.0
+                    dot_y = (h - 4.5) / 2.0
+                    painter.setBrush(QColor(self._unread_accent_color))
+                    painter.drawEllipse(QRectF(dot_x, dot_y, 4.5, 4.5))
+            else:
+                pill_w = min(26.0, max(12.0, (w - 2 * ear) * 0.45))
+                px = (self.CANVAS_W - pill_w) / 2.0
+                py = max(2.0, h - 4.0)
+                ind_color = QColor(self._unread_accent_color) if self._unread_count > 0 else QColor(255, 255, 255, 115)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(ind_color)
+                painter.drawRoundedRect(QRectF(px, py, pill_w, 2.2), 1.1, 1.1)

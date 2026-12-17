@@ -1,6 +1,6 @@
 ; Inno Setup Script for BentoBar (Per-User, No Admin Required)
 #define MyAppName "BentoBar"
-#define MyAppVersion "1.4.2"
+#define MyAppVersion "1.5.0"
 #define MyAppPublisher "Cristhian (crisyov)"
 #define MyAppURL "https://github.com/crisyov/bentobar"
 #define MyAppExeName "BentoBar.exe"

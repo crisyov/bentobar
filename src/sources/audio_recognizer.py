@@ -63,7 +63,7 @@ class AudioLoopbackRecognizer:
         self._channels = 2
 
         self._rms = 0.0
-        self._bands = [0.0, 0.0, 0.0, 0.0]
+        self._bands = [0.0] * 16
         self._last_active_mono = 0.0
         self._active_streak_start = 0.0
         self._was_silent = True
@@ -279,7 +279,7 @@ class AudioLoopbackRecognizer:
             mono = arr_i16.reshape(-1, channels).mean(axis=1).astype(np.float32) / 32768.0
 
         rms = float(np.sqrt(np.mean(mono * mono))) if mono.size else 0.0
-        bands = self._compute_4band_spectrum(mono, self._sample_rate)
+        bands = self._compute_spectrum_bands(mono, self._sample_rate, 16)
         now = time.monotonic()
 
         with self._lock:
@@ -290,8 +290,11 @@ class AudioLoopbackRecognizer:
                 self._ring_frames -= len(dropped) // channels
 
             self._rms = rms
-            # Smooth bars for fluid UI movement
-            self._bands = [0.55 * old + 0.45 * new for old, new in zip(self._bands, bands)]
+            # Crisp fast-attack / gentle-release smoothing across 16 bands
+            self._bands = [
+                (0.58 * new + 0.42 * old) if new > old else (0.30 * new + 0.70 * old)
+                for old, new in zip(self._bands, bands)
+            ]
 
             if rms >= self.ACTIVE_RMS_THRESHOLD:
                 if self._was_silent:
@@ -310,9 +313,13 @@ class AudioLoopbackRecognizer:
             self.on_spectrum(bands_copy, rms)
 
     @staticmethod
-    def _compute_4band_spectrum(mono: np.ndarray, sample_rate: int) -> list[float]:
-        if mono.size < 128:
-            return [0.0, 0.0, 0.0, 0.0]
+    def _compute_spectrum_bands(
+        mono: np.ndarray,
+        sample_rate: int,
+        num_bands: int = 16,
+    ) -> list[float]:
+        if mono.size < 128 or num_bands <= 0:
+            return [0.0] * max(0, num_bands)
 
         n = min(1024, mono.size)
         seg = mono[-n:]
@@ -320,18 +327,24 @@ class AudioLoopbackRecognizer:
         fft_mag = np.abs(np.fft.rfft(seg * window))
         freqs = np.fft.rfftfreq(n, d=1.0 / sample_rate)
 
-        ranges = [(40, 220), (220, 800), (800, 2800), (2800, 10000)]
+        edges = np.geomspace(45.0, min(11000.0, sample_rate * 0.45), num_bands + 1)
         out: list[float] = []
-        for low, high in ranges:
+        for i in range(num_bands):
+            low = float(edges[i])
+            high = float(edges[i + 1])
             mask = (freqs >= low) & (freqs < high)
-            if not np.any(mask):
-                out.append(0.0)
-                continue
-            val = float(np.mean(fft_mag[mask]))
-            # Log compression for visual clarity across quiet/loud tracks
-            norm = min(1.0, max(0.0, np.log1p(val * 1.8) / 3.4))
+            if np.any(mask):
+                val = float(np.mean(fft_mag[mask]))
+            else:
+                nearest = int(np.argmin(np.abs(freqs - 0.5 * (low + high))))
+                val = float(fft_mag[nearest])
+            norm = min(1.0, max(0.0, np.log1p(val * 2.1) / 3.3))
             out.append(norm)
         return out
+
+    @staticmethod
+    def _compute_4band_spectrum(mono: np.ndarray, sample_rate: int) -> list[float]:
+        return AudioLoopbackRecognizer._compute_spectrum_bands(mono, sample_rate, num_bands=4)
 
     def _snapshot_wav_bytes(self, target_seconds: float) -> Optional[tuple[bytes, float, float]]:
         """Capture the latest buffered audio into an in-memory 16-bit PCM WAV byte string."""
