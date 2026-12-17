@@ -37,10 +37,13 @@ hiddenimports += collect_submodules("pycaw")
 hiddenimports += collect_submodules("comtypes")
 hiddenimports += ["pyaudiowpatch", "httpx", "numpy", "PIL"]
 
-# Bundle app icon
+# Bundle app icon and scrcpy audio server
 icon_file = ROOT / "assets" / "icon.ico"
 if icon_file.exists():
     datas.append((str(icon_file), "assets"))
+scrcpy_srv = ROOT / "assets" / "scrcpy-server-v5.1"
+if scrcpy_srv.exists():
+    datas.append((str(scrcpy_srv), "assets"))
 
 # Locate and bundle ADB platform-tools binaries (adb.exe + DLLs)
 adb_exe = shutil.which("adb")

@@ -22,7 +22,10 @@ from src.utils.updater import _clean_subprocess_env, build_swap_ps1_script, pars
 from src.utils.window_detector import has_tab_overlapping_band, is_browser_behind_notch_hwnd
 from src.sources.adb_source import AdbSource
 from src.sources.audio_recognizer import AudioLoopbackRecognizer
+from src.sources.bt_audio_receiver import BtAudioReceiver
+from src.sources.phone_audio_manager import PhoneAudioManager
 from src.sources.smtc_source import SmtcSource, get_smtc_track_sync
+from src.sources.usb_audio_bridge import find_scrcpy_server
 from src.sources.win_notifications import (
     WindowsNotificationMonitor,
     _UiaNotificationHandler,
@@ -229,6 +232,22 @@ def test_windows_notifications_parser() -> None:
     print("[PASS] UIA Teams capture + multi-monitor toast handler OK")
 
 
+def test_phone_audio_bridge_components() -> None:
+    srv = find_scrcpy_server()
+    assert srv is not None and srv.exists() and srv.stat().st_size > 500_000, "scrcpy-server-v5.1 missing"
+
+    bt = BtAudioReceiver()
+    assert bt.available, "WinRT AudioPlaybackConnection should be available"
+    bt.stop()
+
+    mgr = PhoneAudioManager(mode="off")
+    mgr.start()
+    assert mgr.mode == "off"
+    assert mgr.state == "off"
+    mgr.stop()
+    print(f"[PASS] Phone audio bridge components (scrcpy={srv.name}, BT WinRT=True)")
+
+
 def test_romanizer() -> None:
     jp = romanize_line("夜に駆ける")
     assert "yoru" in jp and "kake" in jp, f"Unexpected JP romanization: {jp}"
@@ -320,6 +339,7 @@ if __name__ == "__main__":
     test_windows_notifications_parser()
     test_romanizer()
     test_updater_version_parsing()
+    test_phone_audio_bridge_components()
     test_lrclib_live_fetch()
     test_cover_art_metadata_fetch()
     print("ALL_CORE_TESTS_PASSED")

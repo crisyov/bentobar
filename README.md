@@ -8,9 +8,11 @@ Tu cajita compacta en el borde superior de Windows 11 con animación fluida a 60
    - Se despliega suavemente al acercar el cursor o hacer clic.
    - Muestra una **animación momentánea con carátula y canción** al iniciar o cambiar de pista y luego vuelve a minimizarse.
    - Se minimiza automáticamente al **indicador discreto** si detecta **pestañas reales** (de navegadores como Edge/Chrome/Brave/Firefox o Explorador de archivos) detrás del notch (para verlas y hacerles clic cómodamente) o tras unos minutos de inactividad, y vuelve a mostrarse automáticamente cuando quedan libres o detecta música.
-2. **Celular USB (Oficina / Fortinet) + Bluetooth Audio Receiver**:
-   - Sigue escuchando el audio por **Bluetooth Audio Receiver**.
-   - Conecta tu Xiaomi por cable USB con **Depuración USB** para ver título, artista, carátula, progreso en vivo y controles de **Anterior / Play-Pausa / Siguiente**.
+2. **Audio del celular en PC integrado (USB-C + Bluetooth nativo)**:
+   - Escucha la música y apps multimedia de tu celular directamente en tus audífonos de la PC **sin abrir apps externas**:
+     - **Por cable USB-C** (activado por defecto al conectar): audio estéreo a 48 kHz sin latencia ni cortes de Bluetooth mediante el servidor embebido de `scrcpy`.
+     - **Receptor Bluetooth integrado (A2DP)**: reemplaza por completo a *Bluetooth Audio Receiver* usando la API nativa de Windows 11 desde el ícono de **audífonos (🎧)** en BentoBar o en la bandeja (**Audio del celular en PC**).
+   - Detecta título, artista, carátula, progreso en vivo y controles de **Anterior / Play-Pausa / Siguiente** vía ADB / SMTC incluso detrás de proxies como Fortinet.
 3. **Letra sincronizada anclada o flotante (con Romaji automático)**:
    - Haz clic en la burbuja (`""`) para ver la letra sincronizada en **BentoBar**.
    - Convierte automáticamente letras en **Japonés (Kanji/Hiragana/Katakana)** y **Coreano (Hangul)** a **Romaji** con la letra original debajo (puedes alternar el botón **`Romaji`** en cualquier momento).
@@ -23,8 +25,8 @@ Tu cajita compacta en el borde superior de Windows 11 con animación fluida a 60
 ## Instalación en otros equipos (sin Python)
 
 Descarga desde [GitHub Releases](https://github.com/crisyov/bentobar/releases):
-- **`BentoBar-Setup-v1.3.4.exe`**: instalador para Windows 11 (sin requerir permisos de administrador, crea acceso directo e inicio automático opcional).
-- **`BentoBar.exe`**: versión portable de un solo archivo (incluye `adb.exe`, diccionarios de Romaji y auto-actualizador desde GitHub).
+- **`BentoBar-Setup-v1.4.0.exe`**: instalador para Windows 11 (sin requerir permisos de administrador, crea acceso directo e inicio automático opcional).
+- **`BentoBar.exe`**: versión portable de un solo archivo (incluye `adb.exe`, `scrcpy-server-v5.1`, receptor Bluetooth nativo, diccionarios de Romaji y auto-actualizador desde GitHub).
 
 ## Cómo iniciar desde código fuente
 

@@ -20,11 +20,13 @@ from src.models import (
     PlaybackState,
     TrackInfo,
 )
+from src.sources.phone_audio_manager import PhoneAudioManager
 from src.sources.win_notifications import (
     WindowsNotificationMonitor,
     open_windows_dnd_settings,
 )
 from src.ui.adb_dialog import AdbConnectDialog
+from src.ui.audio_bridge_dialog import PhoneAudioDialog
 from src.ui.floating_lyrics import FloatingLyricsWindow
 from src.ui.notch_window import NotchState, NusaNotchWindow
 from src.ui.tray import NusaTrayIcon
@@ -43,6 +45,8 @@ def _run_self_check(out_file: str = "") -> int:
     """Verify bundled features (Romaji, ADB, UIA COM) inside source or frozen EXE."""
     from src.lyrics.romanizer import romanize_line
     from src.sources.adb_source import find_adb_executable
+    from src.sources.bt_audio_receiver import _BT_WINRT_AVAILABLE
+    from src.sources.usb_audio_bridge import find_scrcpy_server
     from src.sources.win_notifications import _UiaNotificationHandler
     from src.utils.uia_com import uninit_thread_uia
     from src.utils.window_detector import TabOverlapWatcher
@@ -50,6 +54,8 @@ def _run_self_check(out_file: str = "") -> int:
     jp = romanize_line("夜に駆ける")
     kr = romanize_line("영원히")
     adb_path = find_adb_executable() or ""
+    scrcpy_srv = str(find_scrcpy_server() or "")
+    bt_ok = bool(_BT_WINRT_AVAILABLE)
     uia = _UiaNotificationHandler()
     uia_ok = uia.init_com_uia()
     tab_watcher = TabOverlapWatcher()
@@ -57,8 +63,19 @@ def _run_self_check(out_file: str = "") -> int:
     uia.uninit_com()
     uninit_thread_uia()
 
-    ok = ("yoru" in jp) and (kr.lower() == "yeongwonhi") and bool(adb_path) and uia_ok and tab_uia_ok
-    report = f"SELF_CHECK_OK={ok}\nJP={jp}\nKR={kr}\nADB={adb_path}\nUIA={uia_ok}\nTAB_UIA={tab_uia_ok}\n"
+    ok = (
+        ("yoru" in jp)
+        and (kr.lower() == "yeongwonhi")
+        and bool(adb_path)
+        and bool(scrcpy_srv)
+        and bt_ok
+        and uia_ok
+        and tab_uia_ok
+    )
+    report = (
+        f"SELF_CHECK_OK={ok}\nJP={jp}\nKR={kr}\nADB={adb_path}\n"
+        f"SCRCPY_SRV={scrcpy_srv}\nBT_WINRT={bt_ok}\nUIA={uia_ok}\nTAB_UIA={tab_uia_ok}\n"
+    )
     if out_file:
         Path(out_file).write_text(report, encoding="utf-8")
     else:
@@ -116,6 +133,11 @@ def main() -> int:
     )
 
     controller = MediaController(source_mode=cfg.source_mode)
+    phone_audio = PhoneAudioManager(
+        mode=cfg.phone_audio_mode,
+        bt_device_id=cfg.bt_audio_device_id,
+        bt_device_name=cfg.bt_audio_device_name,
+    )
     notif_monitor = WindowsNotificationMonitor(
         enabled=cfg.capture_notifications,
         suppress_windows_toasts=cfg.suppress_windows_toasts,
@@ -133,6 +155,7 @@ def main() -> int:
         suppress_toasts=cfg.suppress_windows_toasts,
         romanize_lyrics=cfg.romanize_lyrics,
         autostart_enabled=is_autostart_enabled(),
+        phone_audio_mode=cfg.phone_audio_mode,
     )
 
     # Wire media controller -> notch & floating lyrics
@@ -261,8 +284,42 @@ def main() -> int:
             cfg.adb_last_host = dlg.last_host
             save_config(cfg)
 
+    def set_phone_audio_mode(mode: str) -> None:
+        cfg.phone_audio_mode = mode
+        phone_audio.set_mode(mode)
+        tray.set_phone_audio_mode_checked(mode)
+        save_config(cfg)
+
+    def on_phone_audio_status(mode: str, state: str, label: str) -> None:
+        notch.set_phone_audio_status(mode, state, label)
+        if mode == "bluetooth" and state == "connected" and phone_audio.selected_bt_id:
+            if (
+                phone_audio.selected_bt_id != cfg.bt_audio_device_id
+                or phone_audio.selected_bt_name != cfg.bt_audio_device_name
+            ):
+                cfg.bt_audio_device_id = phone_audio.selected_bt_id
+                cfg.bt_audio_device_name = phone_audio.selected_bt_name
+                save_config(cfg)
+
+    def connect_bt_audio_device(did: str, name: str) -> None:
+        cfg.phone_audio_mode = "bluetooth"
+        cfg.bt_audio_device_id = did
+        cfg.bt_audio_device_name = name
+        phone_audio.connect_bt_device(did, name)
+        tray.set_phone_audio_mode_checked("bluetooth")
+        save_config(cfg)
+
+    def open_audio_dialog() -> None:
+        dlg = PhoneAudioDialog(phone_audio)
+        dlg.mode_selected.connect(set_phone_audio_mode)
+        dlg.bt_connect_requested.connect(connect_bt_audio_device)
+        dlg.exec()
+
+    phone_audio.status_changed.connect(on_phone_audio_status)
+
     def shutdown() -> None:
         controller.stop()
+        phone_audio.stop()
         notif_monitor.stop()
         notch.stop_watchers()
         floating_lyrics.hide()
@@ -312,6 +369,7 @@ def main() -> int:
     notch.suppress_toasts_toggled.connect(on_suppress_toasts_toggled)
     notch.open_dnd_requested.connect(open_windows_dnd_settings)
     notch.update_notification_clicked.connect(open_update_dialog)
+    notch.audio_bridge_requested.connect(open_audio_dialog)
 
     floating_lyrics.offset_changed.connect(on_offset_changed)
     floating_lyrics.romanize_toggled.connect(on_romanize_toggled)
@@ -329,6 +387,8 @@ def main() -> int:
     tray.open_dnd_requested.connect(open_windows_dnd_settings)
     tray.auto_hide_changed.connect(on_auto_hide_changed)
     tray.auto_hide_browser_toggled.connect(on_auto_hide_browser_toggled)
+    tray.phone_audio_mode_changed.connect(set_phone_audio_mode)
+    tray.audio_dialog_requested.connect(open_audio_dialog)
     tray.source_mode_changed.connect(on_source_mode_changed)
     tray.clock_format_changed.connect(on_clock_changed)
     tray.monitor_changed.connect(on_monitor_changed)
@@ -395,6 +455,7 @@ def main() -> int:
         QTimer.singleShot(2450, shutdown)
     else:
         controller.start()
+        phone_audio.start()
         notif_monitor.start()
         QTimer.singleShot(6000, start_silent_update_check)
 

@@ -52,6 +52,8 @@ class NusaTrayIcon(QSystemTrayIcon):
     open_dnd_requested = Signal()
     auto_hide_changed = Signal(int)
     auto_hide_browser_toggled = Signal(bool)
+    phone_audio_mode_changed = Signal(str)
+    audio_dialog_requested = Signal()
     source_mode_changed = Signal(str)
     clock_format_changed = Signal(bool)
     monitor_changed = Signal(int)
@@ -72,6 +74,7 @@ class NusaTrayIcon(QSystemTrayIcon):
         suppress_toasts: bool = True,
         romanize_lyrics: bool = True,
         autostart_enabled: bool = False,
+        phone_audio_mode: str = "usb",
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(_create_tray_icon(), parent)
@@ -87,6 +90,7 @@ class NusaTrayIcon(QSystemTrayIcon):
             suppress_toasts,
             romanize_lyrics,
             autostart_enabled,
+            phone_audio_mode,
         )
         self.activated.connect(self._on_activated)
 
@@ -102,6 +106,7 @@ class NusaTrayIcon(QSystemTrayIcon):
         suppress_toasts: bool,
         romanize_lyrics: bool,
         autostart_enabled: bool,
+        phone_audio_mode: str,
     ) -> None:
         menu = QMenu()
 
@@ -192,6 +197,29 @@ class NusaTrayIcon(QSystemTrayIcon):
             src_group.addAction(act)
             src_menu.addAction(act)
 
+        # Phone audio bridge submenu (USB-C / Integrated Bluetooth Receiver)
+        audio_menu = menu.addMenu("Audio del celular en PC")
+        audio_group = QActionGroup(audio_menu)
+        audio_group.setExclusive(True)
+        self._phone_audio_actions: dict[str, QAction] = {}
+        for key, label in [
+            ("usb", "Cable USB-C (Automático)"),
+            ("bluetooth", "Bluetooth integrado (A2DP)"),
+            ("off", "Desactivado"),
+        ]:
+            act = QAction(label, audio_menu)
+            act.setCheckable(True)
+            act.setChecked(phone_audio_mode == key)
+            act.triggered.connect(lambda checked, k=key: self.phone_audio_mode_changed.emit(k))
+            audio_group.addAction(act)
+            audio_menu.addAction(act)
+            self._phone_audio_actions[key] = act
+
+        audio_menu.addSeparator()
+        audio_cfg_act = QAction("Configurar receptor de audio...", audio_menu)
+        audio_cfg_act.triggered.connect(self.audio_dialog_requested.emit)
+        audio_menu.addAction(audio_cfg_act)
+
         adb_act = QAction("Conexión USB / ADB Wi-Fi...", menu)
         adb_act.triggered.connect(self.adb_dialog_requested.emit)
         menu.addAction(adb_act)
@@ -262,6 +290,12 @@ class NusaTrayIcon(QSystemTrayIcon):
         self._romaji_act.blockSignals(True)
         self._romaji_act.setChecked(checked)
         self._romaji_act.blockSignals(False)
+
+    def set_phone_audio_mode_checked(self, mode: str) -> None:
+        for key, act in self._phone_audio_actions.items():
+            act.blockSignals(True)
+            act.setChecked(key == mode)
+            act.blockSignals(False)
 
     def _on_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
         if reason in (

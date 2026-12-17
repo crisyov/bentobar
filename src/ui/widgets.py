@@ -523,6 +523,20 @@ class NusaIconButton(QPushButton):
             painter.drawLine(QPointF(cx - 2.0, cy - 5.5), QPointF(cx + 2.0, cy - 5.5))
             painter.drawRoundedRect(QRectF(cx - 4.0, cy - 3.5, 8.0, 9.0), 1.5, 1.5)
 
+        elif name == "headphones":
+            pen = QPen(fg, 1.55)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            arch = QPainterPath()
+            arch.arcMoveTo(QRectF(cx - 6.0, cy - 6.0, 12.0, 12.0), 180.0)
+            arch.arcTo(QRectF(cx - 6.0, cy - 6.0, 12.0, 12.0), 180.0, -180.0)
+            painter.drawPath(arch)
+            painter.setBrush(fg)
+            painter.drawRoundedRect(QRectF(cx - 7.0, cy - 0.5, 2.8, 5.8), 1.2, 1.2)
+            painter.drawRoundedRect(QRectF(cx + 4.2, cy - 0.5, 2.8, 5.8), 1.2, 1.2)
+
 
 class AppIconBadge(QWidget):
     """Vector-rendered app badge icon for notifications and unread counters."""

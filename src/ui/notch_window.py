@@ -75,6 +75,7 @@ class NusaNotchWindow(QWidget):
     suppress_toasts_toggled = Signal(bool)
     open_dnd_requested = Signal()
     update_notification_clicked = Signal()
+    audio_bridge_requested = Signal()
 
     CANVAS_W = 540
     CANVAS_H = 510
@@ -287,6 +288,10 @@ class NusaNotchWindow(QWidget):
         self._bell_btn.setToolTip("Ver notificaciones de Windows")
         self._bell_btn.clicked.connect(self._toggle_notifications_panel)
 
+        self._audio_btn = NusaIconButton("headphones", size=26, parent=self._header_bar)
+        self._audio_btn.setToolTip("Audio del celular en PC (USB-C / Bluetooth)")
+        self._audio_btn.clicked.connect(self.audio_bridge_requested.emit)
+
         self._detect_btn = NusaIconButton("detect", size=26, parent=self._header_bar)
         self._detect_btn.setToolTip("Actualizar estado de música")
         self._detect_btn.clicked.connect(self.detect_requested.emit)
@@ -301,6 +306,7 @@ class NusaNotchWindow(QWidget):
         hl.addStretch(1)
         hl.addWidget(self._source_badge)
         hl.addWidget(self._bell_btn)
+        hl.addWidget(self._audio_btn)
         hl.addWidget(self._detect_btn)
         hl.addWidget(self._pin_btn)
         self._header_bar.hide()
@@ -578,6 +584,11 @@ class NusaNotchWindow(QWidget):
 
     def set_suppress_toasts_checked(self, checked: bool) -> None:
         self._notif_center.setSuppressChecked(checked)
+
+    def set_phone_audio_status(self, mode: str, state: str, label: str) -> None:
+        self._audio_btn.setActive(state == "connected")
+        mode_txt = {"usb": "USB-C", "bluetooth": "Bluetooth", "off": "Desactivado"}.get(mode, mode)
+        self._audio_btn.setToolTip(f"Audio del celular ({mode_txt}): {label}")
 
     def on_phone_connected(self) -> None:
         """Auto-wake notch from hidden stub when phone connects via USB."""

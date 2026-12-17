@@ -30,6 +30,9 @@ class AppConfig:
     floating_lyrics_h: int = 220
     floating_lyrics_opacity: float = 0.48
     romanize_lyrics: bool = True
+    phone_audio_mode: str = "usb"  # "usb" | "bluetooth" | "off"
+    bt_audio_device_id: str = ""
+    bt_audio_device_name: str = ""
 
 
 def get_config_path() -> Path:
