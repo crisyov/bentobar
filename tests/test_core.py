@@ -59,6 +59,7 @@ def test_lrc_parser_and_offset() -> None:
 
 def test_lrclib_live_fetch() -> None:
     assert clean_track_title("The Chain (2004 Remaster) [Official Audio]") == "The Chain"
+    assert clean_track_title("Brinca - Spotify Singles") == "Brinca"
     client = LrcLibClient()
     lyrics = client.fetch_lyrics("Fleetwood Mac", "The Chain")
     assert lyrics.has_synced or lyrics.has_plain, f"Expected lyrics from LRCLIB, got: {lyrics.status_message}"
@@ -160,12 +161,25 @@ Sessions Stack - have 1 sessions:
 
 
 def test_cover_art_metadata_fetch() -> None:
+    from PIL import Image
+
     client = LrcLibClient(timeout_sec=10.0)
-    cover = client.fetch_cover_by_metadata("Fleetwood Mac", "The Chain", "Rumours")
-    assert cover is not None and len(cover) > 1500, "Expected cover bytes for The Chain"
-    cover2 = client.fetch_cover_by_metadata("Uzielito Mix", "Linea Del Perreo", "Linea Del Perreo")
-    assert cover2 is not None and len(cover2) > 1500, "Expected cover bytes for Linea Del Perreo"
-    print(f"[PASS] Cover art metadata fetch (The Chain={len(cover)}B, Linea Del Perreo={len(cover2)}B)")
+    samples = [
+        ("Fleetwood Mac", "The Chain", "Rumours"),
+        ("Uzielito Mix, Yeri Mua, El Jordan 23, Dj Kiire", "Linea Del Perreo", "Linea Del Perreo"),
+        ("Yeri Mua, El Bogueto, Uzielito Mix", "Brinca - Spotify Singles", "Brinca - Spotify Singles"),
+    ]
+    sizes: list[str] = []
+    for artist, title, album in samples:
+        data = client.fetch_cover_by_metadata(artist, title, album)
+        assert data is not None and len(data) > 1500, f"Expected cover bytes for {title}"
+        assert data.startswith(b"\xff\xd8\xff") or data.startswith(
+            b"\x89PNG\r\n\x1a\n"
+        ), f"Expected JPEG/PNG bytes for {title}"
+        with Image.open(io.BytesIO(data)) as img:
+            img.verify()
+        sizes.append(f"{title}={len(data)}B")
+    print(f"[PASS] Cover art metadata fetch ({', '.join(sizes)})")
 
 
 def test_windows_notifications_parser() -> None:

@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+import io
 import re
-import time
 from typing import Optional
 
 import httpx
@@ -18,7 +18,6 @@ _BROWSER_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
-_BING_OIP_RE = re.compile(r"OIP\.[A-Za-z0-9_-]{10,40}")
 
 _NOISE_PARENS_RE = re.compile(
     r"\s*[\(\[]"
@@ -29,10 +28,30 @@ _NOISE_PARENS_RE = re.compile(
     re.IGNORECASE,
 )
 _DASH_SUFFIX_RE = re.compile(
-    r"\s+-\s+(?:\d{4}\s+)?(?:remaster(?:ed)?|live|radio\s+edit|single\s+version|acoustic).*$",
+    r"\s+-\s+(?:\d{4}\s+)?(?:remaster(?:ed)?|live|en\s+vivo|radio\s+edit|"
+    r"single(?:\s+version)?|spotify\s+singles?|ep|acoustic|bonus\s+track|from\s+.*).*$",
     re.IGNORECASE,
 )
 _FEAT_INLINE_RE = re.compile(r"\s+(?:feat\.?|ft\.?)\s+.*$", re.IGNORECASE)
+
+
+def _normalize_cover_bytes(raw: bytes) -> Optional[bytes]:
+    """Validate cover image bytes and normalize non-JPEG/PNG formats to JPEG."""
+    if not raw or len(raw) < 1500:
+        return None
+    if raw.startswith(b"\xff\xd8\xff") or raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return raw
+    try:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(raw)) as img:
+            rgb = img.convert("RGB")
+            buf = io.BytesIO()
+            rgb.save(buf, format="JPEG", quality=90)
+            data = buf.getvalue()
+            return data if len(data) >= 1500 else None
+    except Exception:
+        return None
 
 
 def clean_track_title(title: str) -> str:
@@ -182,8 +201,10 @@ class LrcLibClient:
             ) as client:
                 resp = client.get(cover_url)
                 if resp.status_code == 200 and resp.content:
-                    self._cache_put(self._cover_cache, cover_url, resp.content)
-                    return resp.content
+                    normalized = _normalize_cover_bytes(resp.content)
+                    if normalized:
+                        self._cache_put(self._cover_cache, cover_url, normalized)
+                        return normalized
         except Exception:
             pass
         return None
@@ -226,18 +247,13 @@ class LrcLibClient:
         headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
         release_ids: list[str] = []
         release_group_ids: list[str] = []
-        req_timeout = min(self._timeout, 5.5)
+        req_timeout = min(self._timeout, 3.0)
 
         def mb_get(client: httpx.Client, url: str, params: dict) -> Optional[httpx.Response]:
-            for attempt in range(2):
-                resp = client.get(url, params=params)
-                if resp.status_code == 200:
-                    return resp
-                if resp.status_code == 503 and attempt == 0:
-                    time.sleep(0.9)
-                    continue
+            resp = client.get(url, params=params)
+            if resp.status_code == 200:
                 return resp
-            return None
+            return resp
 
         try:
             with httpx.Client(headers=headers, timeout=req_timeout, follow_redirects=True) as client:
@@ -290,8 +306,10 @@ class LrcLibClient:
                 ]
                 for art_url in art_candidates:
                     img_resp = client.get(art_url, headers={"User-Agent": USER_AGENT})
-                    if img_resp.status_code == 200 and len(img_resp.content) >= 1500:
-                        return img_resp.content
+                    if img_resp.status_code == 200:
+                        normalized = _normalize_cover_bytes(img_resp.content)
+                        if normalized:
+                            return normalized
         except Exception:
             return None
         return None
@@ -302,36 +320,40 @@ class LrcLibClient:
         clean_title: str,
         clean_album: str,
     ) -> Optional[bytes]:
-        query = " ".join(p for p in (clean_artist, clean_title or clean_album, "album cover") if p)
-        if not query:
+        subject = clean_title or clean_album
+        candidates = [
+            " ".join(p for p in (clean_artist, subject, "album cover") if p),
+            " ".join(p for p in (clean_artist, subject) if p),
+        ]
+        queries: list[str] = []
+        for q in candidates:
+            if q and q not in queries:
+                queries.append(q)
+        if not queries:
             return None
 
-        headers = {"User-Agent": _BROWSER_UA}
-        req_timeout = min(self._timeout, 5.5)
+        headers = {
+            "User-Agent": _BROWSER_UA,
+            "Accept": "image/jpeg, image/png;q=0.9, */*;q=0.5",
+        }
+        req_timeout = min(self._timeout, 5.0)
+        endpoints = ("https://th.bing.com/th", "https://tse1.mm.bing.net/th")
         try:
             with httpx.Client(headers=headers, timeout=req_timeout, follow_redirects=True) as client:
-                resp = client.get(
-                    "https://www.bing.com/images/search",
-                    params={"q": query, "qft": "+filterui:aspect-square"},
-                )
-                if resp.status_code != 200:
-                    return None
-
-                seen: list[str] = []
-                for oip in _BING_OIP_RE.findall(resp.text):
-                    if oip not in seen:
-                        seen.append(oip)
-
-                # Prioritize 1:1 square covers (OIP IDs ending in 'HaHa')
-                square_first = [o for o in seen if o.endswith("HaHa")] + [
-                    o for o in seen if not o.endswith("HaHa")
-                ]
-                for oip in square_first[:3]:
-                    thumb_url = f"https://th.bing.com/th/id/{oip}?w=300&h=300&c=7&rs=1&p=0"
-                    img = client.get(thumb_url)
-                    ctype = (img.headers.get("content-type") or "").lower()
-                    if img.status_code == 200 and ctype.startswith("image/") and len(img.content) >= 1500:
-                        return img.content
+                for q in queries:
+                    params = {"q": q, "w": "300", "h": "300", "c": "7", "rs": "1", "p": "0"}
+                    for idx, endpoint in enumerate(endpoints):
+                        try:
+                            resp = client.get(endpoint, params=params)
+                        except httpx.TransportError:
+                            continue
+                        ctype = (resp.headers.get("content-type") or "").lower()
+                        if resp.status_code == 200 and ctype.startswith("image/"):
+                            normalized = _normalize_cover_bytes(resp.content)
+                            if normalized:
+                                return normalized
+                        if idx == 0:
+                            break
         except Exception:
             return None
         return None

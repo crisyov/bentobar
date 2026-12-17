@@ -115,6 +115,16 @@ class MediaController(QObject):
         else:
             self._adb._last_device_check = 0.0
             self._trigger_background_poll()
+        if (
+            self._active_track.title
+            and self._active_track.track_key != "__listening__"
+            and not self._active_track.cover_bytes
+        ):
+            threading.Thread(
+                target=self._fetch_cover_worker,
+                args=(self._active_track,),
+                daemon=True,
+            ).start()
 
     def send_playback_command(self, action: str) -> None:
         """Dispatch play_pause / next / prev to the active controllable source."""
@@ -273,6 +283,12 @@ class MediaController(QObject):
                 self._current_lyrics = None
                 self.track_changed.emit(track)
                 if track.title and track.track_key != "__listening__":
+                    if not track.cover_bytes:
+                        threading.Thread(
+                            target=self._fetch_cover_worker,
+                            args=(track,),
+                            daemon=True,
+                        ).start()
                     threading.Thread(
                         target=self._fetch_enrichment_worker,
                         args=(track,),
@@ -292,25 +308,30 @@ class MediaController(QObject):
                 else:
                     self.position_updated.emit(track)
 
-    def _fetch_enrichment_worker(self, track: TrackInfo) -> None:
-        """Fetch cover art (if URL given) and synced lyrics in background."""
+    def _fetch_cover_worker(self, track: TrackInfo) -> None:
+        """Fetch and emit album cover art independently so MUSIC_PEEK updates fast."""
+        if track.cover_bytes:
+            return
         identity = track.identity_key()
-
-        if not track.cover_bytes:
-            cover_data: Optional[bytes] = None
-            if track.cover_url:
-                cover_data = self._lrclib.fetch_cover_bytes(track.cover_url)
-            if not cover_data:
-                cover_data = self._lrclib.fetch_cover_by_metadata(
-                    artist=track.artist,
-                    title=track.title,
-                    album=track.album,
-                )
-            if cover_data and self._active_identity == identity:
-                self._active_track.cover_bytes = cover_data
+        cover_data: Optional[bytes] = None
+        if track.cover_url:
+            cover_data = self._lrclib.fetch_cover_bytes(track.cover_url)
+        if not cover_data:
+            cover_data = self._lrclib.fetch_cover_by_metadata(
+                artist=track.artist,
+                title=track.title,
+                album=track.album,
+            )
+        if cover_data and self._active_identity == identity:
+            self._active_track.cover_bytes = cover_data
+            with self._audio._lock:
                 if self._audio._current_track and self._audio._current_track.identity_key() == identity:
                     self._audio._current_track.cover_bytes = cover_data
-                self.cover_updated.emit(cover_data)
+            self.cover_updated.emit(cover_data)
+
+    def _fetch_enrichment_worker(self, track: TrackInfo) -> None:
+        """Fetch synced lyrics and duration in background."""
+        identity = track.identity_key()
 
         lyrics = self._lrclib.fetch_lyrics(
             artist=track.artist,
