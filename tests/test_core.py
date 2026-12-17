@@ -143,17 +143,29 @@ Sessions Stack - have 1 sessions:
     assert xp.playback_state.value == "playing"
     # 1.071s + (51784.86 - 51636.729)s = 149.202s
     assert abs(xp.position_sec - 149.202) < 0.05
-    print("[PASS] ADB media_session parser + Android 13/14 Xiaomi format")
+
+    multi_dump = """
+  Sessions Stack - have 1 sessions:
+    com.spotify.music/1 (userId=0)
+      active=true
+      state=PlaybackState {state=PLAYING(3), position=14000, buffered position=0, speed=1.0, updated=1000}
+      metadata: size=20, description=Linea Del Perreo, Uzielito Mix, Yeri Mua, El Jordan 23, Dj Kiire, Linea Del Perreo
+"""
+    mp = adb._parse_media_session_dump(multi_dump, phone_uptime_ms=1000.0, source_label="Xiaomi 12 Lite")
+    assert mp is not None
+    assert mp.title == "Linea Del Perreo"
+    assert mp.artist == "Uzielito Mix, Yeri Mua, El Jordan 23, Dj Kiire"
+    assert mp.album == "Linea Del Perreo"
+    print("[PASS] ADB media_session parser + multi-artist & Android 13/14 Xiaomi format")
 
 
 def test_cover_art_metadata_fetch() -> None:
     client = LrcLibClient(timeout_sec=10.0)
     cover = client.fetch_cover_by_metadata("Fleetwood Mac", "The Chain", "Rumours")
-    if cover is None:
-        print("[WARN] MusicBrainz / Cover Art Archive timed out or unavailable right now")
-        return
-    assert len(cover) > 1000, "Expected JPEG/PNG cover bytes from Cover Art Archive"
-    print(f"[PASS] MusicBrainz + Cover Art Archive fetch ({len(cover)} bytes)")
+    assert cover is not None and len(cover) > 1500, "Expected cover bytes for The Chain"
+    cover2 = client.fetch_cover_by_metadata("Uzielito Mix", "Linea Del Perreo", "Linea Del Perreo")
+    assert cover2 is not None and len(cover2) > 1500, "Expected cover bytes for Linea Del Perreo"
+    print(f"[PASS] Cover art metadata fetch (The Chain={len(cover)}B, Linea Del Perreo={len(cover2)}B)")
 
 
 def test_windows_notifications_parser() -> None:

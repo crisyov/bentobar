@@ -12,8 +12,13 @@ import httpx
 from src.lyrics.lrc_parser import parse_lrc
 from src.models import LyricsData
 
-USER_AGENT = "BentoBar/1.2 (https://github.com/crisyov/bentobar)"
+USER_AGENT = "BentoBar/1.4 (https://github.com/crisyov/bentobar)"
 LRCLIB_BASE = "https://lrclib.net/api"
+_BROWSER_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+_BING_OIP_RE = re.compile(r"OIP\.[A-Za-z0-9_-]{10,40}")
 
 _NOISE_PARENS_RE = re.compile(
     r"\s*[\(\[]"
@@ -189,36 +194,53 @@ class LrcLibClient:
         title: str,
         album: str = "",
     ) -> Optional[bytes]:
-        """Fetch album cover via MusicBrainz + Cover Art Archive (Fortinet-compatible)."""
+        """Fetch album cover via MusicBrainz + Cover Art Archive, with Bing square cover fallback."""
         clean_title = clean_track_title(title)
         clean_artist = clean_artist_name(artist) if artist.strip() else ""
         clean_album = clean_track_title(album) if album.strip() else ""
         if not clean_title and not clean_album:
             return None
 
-        meta_key = f"{clean_artist.lower()}::{clean_album.lower() or clean_title.lower()}"
+        meta_key = f"{clean_artist.lower()}::{clean_title.lower()}::{clean_album.lower()}"
         if meta_key in self._cover_meta_cache:
             self._cover_meta_cache.move_to_end(meta_key)
             cached = self._cover_meta_cache[meta_key]
-            return cached if cached else None
+            if cached:
+                return cached
 
+        cover = self._fetch_cover_from_musicbrainz(clean_artist, clean_title, clean_album)
+        if not cover:
+            cover = self._fetch_cover_from_bing(clean_artist, clean_title, clean_album)
+
+        if cover:
+            self._cache_put(self._cover_meta_cache, meta_key, cover)
+            return cover
+        return None
+
+    def _fetch_cover_from_musicbrainz(
+        self,
+        clean_artist: str,
+        clean_title: str,
+        clean_album: str,
+    ) -> Optional[bytes]:
         headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
         release_ids: list[str] = []
-        mb_ok = False
+        release_group_ids: list[str] = []
+        req_timeout = min(self._timeout, 5.5)
 
         def mb_get(client: httpx.Client, url: str, params: dict) -> Optional[httpx.Response]:
-            for attempt in range(3):
+            for attempt in range(2):
                 resp = client.get(url, params=params)
                 if resp.status_code == 200:
                     return resp
-                if resp.status_code == 503 and attempt < 2:
-                    time.sleep(1.2 * (attempt + 1))
+                if resp.status_code == 503 and attempt == 0:
+                    time.sleep(0.9)
                     continue
                 return resp
             return None
 
         try:
-            with httpx.Client(headers=headers, timeout=self._timeout, follow_redirects=True) as client:
+            with httpx.Client(headers=headers, timeout=req_timeout, follow_redirects=True) as client:
                 if clean_album and clean_artist:
                     q = f'release:"{clean_album}" AND artist:"{clean_artist}"'
                     r = mb_get(
@@ -227,11 +249,13 @@ class LrcLibClient:
                         {"query": q, "fmt": "json", "limit": 5},
                     )
                     if r is not None and r.status_code == 200:
-                        mb_ok = True
                         for rel in r.json().get("releases") or []:
                             rid = rel.get("id")
                             if rid and rid not in release_ids:
                                 release_ids.append(rid)
+                            rgid = (rel.get("release-group") or {}).get("id")
+                            if rgid and rgid not in release_group_ids:
+                                release_group_ids.append(rgid)
 
                 if not release_ids and clean_title:
                     if clean_artist:
@@ -244,31 +268,72 @@ class LrcLibClient:
                         {"query": q, "fmt": "json", "limit": 5},
                     )
                     if r is not None and r.status_code == 200:
-                        mb_ok = True
                         for rec in r.json().get("recordings") or []:
                             for rel in rec.get("releases") or []:
                                 rid = rel.get("id")
                                 if rid and rid not in release_ids:
                                     release_ids.append(rid)
+                                rgid = (rel.get("release-group") or {}).get("id")
+                                if rgid and rgid not in release_group_ids:
+                                    release_group_ids.append(rgid)
                                 if len(release_ids) >= 4:
                                     break
                             if len(release_ids) >= 4:
                                 break
 
-                for rid in release_ids[:4]:
-                    art_url = f"https://coverartarchive.org/release/{rid}/front-250"
-                    img_resp = client.get(
-                        art_url,
-                        headers={"User-Agent": USER_AGENT},
-                    )
-                    if img_resp.status_code == 200 and img_resp.content:
-                        self._cache_put(self._cover_meta_cache, meta_key, img_resp.content)
+                art_candidates = [
+                    f"https://coverartarchive.org/release/{rid}/front-250"
+                    for rid in release_ids[:3]
+                ] + [
+                    f"https://coverartarchive.org/release-group/{rgid}/front-250"
+                    for rgid in release_group_ids[:2]
+                ]
+                for art_url in art_candidates:
+                    img_resp = client.get(art_url, headers={"User-Agent": USER_AGENT})
+                    if img_resp.status_code == 200 and len(img_resp.content) >= 1500:
                         return img_resp.content
         except Exception:
             return None
+        return None
 
-        if mb_ok:
-            self._cache_put(self._cover_meta_cache, meta_key, b"")
+    def _fetch_cover_from_bing(
+        self,
+        clean_artist: str,
+        clean_title: str,
+        clean_album: str,
+    ) -> Optional[bytes]:
+        query = " ".join(p for p in (clean_artist, clean_title or clean_album, "album cover") if p)
+        if not query:
+            return None
+
+        headers = {"User-Agent": _BROWSER_UA}
+        req_timeout = min(self._timeout, 5.5)
+        try:
+            with httpx.Client(headers=headers, timeout=req_timeout, follow_redirects=True) as client:
+                resp = client.get(
+                    "https://www.bing.com/images/search",
+                    params={"q": query, "qft": "+filterui:aspect-square"},
+                )
+                if resp.status_code != 200:
+                    return None
+
+                seen: list[str] = []
+                for oip in _BING_OIP_RE.findall(resp.text):
+                    if oip not in seen:
+                        seen.append(oip)
+
+                # Prioritize 1:1 square covers (OIP IDs ending in 'HaHa')
+                square_first = [o for o in seen if o.endswith("HaHa")] + [
+                    o for o in seen if not o.endswith("HaHa")
+                ]
+                for oip in square_first[:3]:
+                    thumb_url = f"https://th.bing.com/th/id/{oip}?w=300&h=300&c=7&rs=1&p=0"
+                    img = client.get(thumb_url)
+                    ctype = (img.headers.get("content-type") or "").lower()
+                    if img.status_code == 200 and ctype.startswith("image/") and len(img.content) >= 1500:
+                        return img.content
+        except Exception:
+            return None
         return None
 
     def _pick_best_match(

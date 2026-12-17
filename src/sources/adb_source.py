@@ -285,11 +285,13 @@ class AdbSource:
                     desc = meta_m.group(1).strip()
                     if desc and desc.lower() != "null":
                         parts = [p.strip() for p in desc.split(",")]
-                        if len(parts) >= 2:
+                        if len(parts) >= 3:
                             title = parts[0]
-                            artist = parts[1]
-                            if len(parts) >= 3:
-                                album = parts[2]
+                            artist = ", ".join(p for p in parts[1:-1] if p and p.lower() != "null")
+                            album = "" if parts[-1].lower() == "null" else parts[-1]
+                        elif len(parts) == 2:
+                            title = parts[0]
+                            artist = "" if parts[1].lower() == "null" else parts[1]
                         elif parts:
                             title = parts[0]
 
