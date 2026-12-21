@@ -395,6 +395,38 @@ def test_visualizer_and_spectrum() -> None:
     print(f"[PASS] 16-band FFT & minimalist 32/11-bar visualizer (peak={max(bars):.2f})")
 
 
+def test_volume_mixer() -> None:
+    from PySide6.QtWidgets import QApplication
+    from src.ui.volume_mixer_widget import VolumeMixerWidget
+    from src.utils.volume import (
+        AppAudioSession,
+        SystemVolumeController,
+        friendly_audio_app_name,
+    )
+
+    assert friendly_audio_app_name("", "@%SystemRoot%\\System32\\AudioSrv.Dll,-202", is_system=True)[0] == "Sonidos del sistema"
+    assert friendly_audio_app_name("BentoBar.exe")[0] == "BentoBar (Audio USB-C)"
+    bt_name, bt_color = friendly_audio_app_name("svchost.exe", "Microphone (Xiaomi cristhian A2DP SNK)")
+    assert bt_name == "Xiaomi cristhian (Bluetooth)" and bt_color == "#3B82F6"
+    assert friendly_audio_app_name("msedge.exe")[0] == "Microsoft Edge"
+    assert friendly_audio_app_name("ms-teams.exe")[0] == "Microsoft Teams"
+    assert friendly_audio_app_name("Communicator.exe")[0] == "Cloud PBX"
+    assert friendly_audio_app_name("MyCoolPlayer.exe")[0] == "MyCoolPlayer"
+
+    ctrl = SystemVolumeController()
+    sessions = ctrl.list_app_sessions()
+    assert isinstance(sessions, list)
+    for s in sessions:
+        assert isinstance(s, AppAudioSession)
+        assert s.session_key and s.display_name
+        assert 0.0 <= s.volume <= 1.0
+
+    _ = QApplication.instance() or QApplication([])
+    mixer = VolumeMixerWidget(ctrl)
+    mixer.refresh()
+    print(f"[PASS] Per-app Volume Mixer ({len(sessions)} sessions enumerated)")
+
+
 if __name__ == "__main__":
     test_lrc_parser_and_offset()
     test_adb_parser()
@@ -405,6 +437,7 @@ if __name__ == "__main__":
     test_updater_version_parsing()
     test_phone_audio_bridge_components()
     test_visualizer_and_spectrum()
+    test_volume_mixer()
     test_lrclib_live_fetch()
     test_cover_art_metadata_fetch()
     print("ALL_CORE_TESTS_PASSED")

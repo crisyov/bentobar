@@ -376,8 +376,15 @@ def main() -> int:
     floating_lyrics.dock_requested.connect(dock_lyrics_back)
     floating_lyrics.geometry_or_opacity_changed.connect(on_floating_geom_changed)
 
+    def open_volume_mixer() -> None:
+        if not notch.isVisible():
+            notch.show()
+            notch.raise_()
+        notch.open_volume_mixer()
+
     tray.toggle_visible_requested.connect(toggle_visible)
     tray.floating_lyrics_requested.connect(toggle_floating_lyrics)
+    tray.volume_mixer_requested.connect(open_volume_mixer)
     tray.romanize_toggled.connect(on_romanize_toggled)
     tray.notifications_requested.connect(notch.open_notifications)
     tray.detect_now_requested.connect(controller.trigger_detect_now)

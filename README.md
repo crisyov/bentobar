@@ -18,7 +18,10 @@ Tu cajita compacta en el borde superior de Windows 11 con animación fluida a 60
    - Haz clic en la burbuja (`""`) para ver la letra sincronizada en **BentoBar**.
    - Convierte automáticamente letras en **Japonés (Kanji/Hiragana/Katakana)** y **Coreano (Hangul)** a **Romaji** con la letra original debajo (puedes alternar el botón **`Romaji`** en cualquier momento).
    - Pulsa **`Flotar ↗`** para desanclarla a una ventana **transparente, movible y redimensionable** (al pasar el mouse aparecen los controles de opacidad, sincronización `-0.5s`/`+0.5s`, volver a anclar o cerrar).
-4. **Notificaciones de Windows en BentoBar (Teams, WhatsApp, todas las apps)**:
+4. **Mezclador de volumen por aplicación integrado**:
+   - Pulsa el ícono de **bocina (🔊)** en el reproductor (o **Mezclador de volumen...** en la bandeja) para abrir el mezclador estilo Windows 11 dentro del notch.
+   - Controla el **volumen principal** (con el dispositivo de salida activo) y el **volumen/silencio individual** de cada app (Edge, Teams, Cloud PBX, BentoBar USB-C, Bluetooth, Sonidos del sistema), con indicador de apps reproduciendo audio en vivo. Clic derecho en la bocina silencia al instante.
+5. **Notificaciones de Windows en BentoBar (Teams, WhatsApp, todas las apps)**:
    - Muestra íconos y nombres limpios por aplicación, un **banner amplio momentáneo** arriba al llegar un aviso y el **ícono + contador de no leídas** en la barra compacta.
    - Guarda el historial en un listado tipo celular accesible desde la **campana (🔔)** (se cierra automáticamente al hacer clic fuera de él).
    - Incluye opción activa por defecto para **ocultar los popups de abajo a la derecha** de Windows (y acceso rápido a *No molestar* de Windows desde el mismo panel o la bandeja).
@@ -26,7 +29,7 @@ Tu cajita compacta en el borde superior de Windows 11 con animación fluida a 60
 ## Instalación en otros equipos (sin Python)
 
 Descarga desde [GitHub Releases](https://github.com/crisyov/bentobar/releases):
-- **`BentoBar-Setup-v1.5.0.exe`**: instalador para Windows 11 (sin requerir permisos de administrador, crea acceso directo e inicio automático opcional).
+- **`BentoBar-Setup-v1.6.0.exe`**: instalador para Windows 11 (sin requerir permisos de administrador, crea acceso directo e inicio automático opcional).
 - **`BentoBar.exe`**: versión portable de un solo archivo (incluye `adb.exe`, `scrcpy-server-v5.1`, receptor Bluetooth nativo, diccionarios de Romaji y auto-actualizador desde GitHub).
 
 ## Cómo iniciar desde código fuente

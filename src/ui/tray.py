@@ -47,6 +47,7 @@ class NusaTrayIcon(QSystemTrayIcon):
     floating_lyrics_requested = Signal()
     romanize_toggled = Signal(bool)
     notifications_requested = Signal()
+    volume_mixer_requested = Signal()
     capture_notifications_toggled = Signal(bool)
     suppress_toasts_toggled = Signal(bool)
     open_dnd_requested = Signal()
@@ -117,6 +118,10 @@ class NusaTrayIcon(QSystemTrayIcon):
         float_act = QAction("Abrir / Cerrar letra flotante", menu)
         float_act.triggered.connect(self.floating_lyrics_requested.emit)
         menu.addAction(float_act)
+
+        mixer_act = QAction("Mezclador de volumen...", menu)
+        mixer_act.triggered.connect(self.volume_mixer_requested.emit)
+        menu.addAction(mixer_act)
 
         self._romaji_act = QAction("Letras en Romaji (Japonés / Coreano)", menu)
         self._romaji_act.setCheckable(True)

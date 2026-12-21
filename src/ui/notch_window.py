@@ -18,7 +18,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
-    QSlider,
     QVBoxLayout,
     QWidget,
 )
@@ -26,6 +25,7 @@ from PySide6.QtWidgets import (
 from src.models import LyricsData, NotificationItem, PlaybackState, TrackInfo
 from src.ui.lyrics_widget import SyncedLyricsWidget
 from src.ui.notifications_widget import NotificationBannerWidget, NotificationCenterWidget
+from src.ui.volume_mixer_widget import VolumeMixerWidget
 from src.ui.widgets import (
     EqualizerWidget,
     MarqueeLabel,
@@ -53,6 +53,7 @@ class NotchState(str, Enum):
     EXPANDED = "expanded"
     LYRICS = "lyrics"
     NOTIFICATIONS = "notifications"
+    VOLUME_MIXER = "volume_mixer"
 
 
 def _fmt_mmss(seconds: float) -> str:
@@ -119,7 +120,6 @@ class NusaNotchWindow(QWidget):
         self._state = NotchState.COLLAPSED
         self._track = TrackInfo()
         self._lyrics_open = False
-        self._volume_open = False
         self._status_hint = ""
         self._unread_count = 0
         self._unread_accent_color = "#FF5A5F"
@@ -416,23 +416,9 @@ class NusaNotchWindow(QWidget):
         )
         self._detect_pill.clicked.connect(self.detect_requested.emit)
 
-        self._vol_slider = QSlider(Qt.Orientation.Horizontal, self._player_body)
-        self._vol_slider.setRange(0, 100)
-        self._vol_slider.setFixedWidth(74)
-        self._vol_slider.setValue(int(self._volume_ctrl.get_volume() * 100))
-        self._vol_slider.setStyleSheet(
-            """
-            QSlider::groove:horizontal { height: 4px; background: #2A2A32; border-radius: 2px; }
-            QSlider::sub-page:horizontal { background: #ECECF1; border-radius: 2px; }
-            QSlider::handle:horizontal { background: #FFFFFF; width: 10px; height: 10px; margin: -3px 0; border-radius: 5px; }
-            """
-        )
-        self._vol_slider.valueChanged.connect(self._on_volume_slider_changed)
-        self._vol_slider.hide()
-
         self._vol_btn = NusaIconButton("volume", size=30, parent=self._player_body)
-        self._vol_btn.setToolTip("Volumen (clic derecho para silenciar)")
-        self._vol_btn.clicked.connect(self._toggle_volume_slider)
+        self._vol_btn.setToolTip("Mezclador de volumen (clic derecho para silenciar)")
+        self._vol_btn.clicked.connect(self._toggle_volume_mixer)
         self._vol_btn.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._vol_btn.customContextMenuRequested.connect(self._toggle_mute)
 
@@ -443,7 +429,6 @@ class NusaNotchWindow(QWidget):
         ctrl_row.addWidget(self._next_btn)
         ctrl_row.addWidget(self._detect_pill)
         ctrl_row.addStretch(1)
-        ctrl_row.addWidget(self._vol_slider)
         ctrl_row.addWidget(self._vol_btn)
         el.addLayout(ctrl_row)
 
@@ -494,6 +479,29 @@ class NusaNotchWindow(QWidget):
         self._notif_container.hide()
         root.addWidget(self._notif_container, 1)
 
+        # ---- 7. PER-APP VOLUME MIXER ----
+        self._mixer_container = QWidget(self._pill_host)
+        ml = QVBoxLayout(self._mixer_container)
+        ml.setContentsMargins(0, 6, 0, 0)
+        ml.setSpacing(4)
+
+        div_m = QWidget(self._mixer_container)
+        div_m.setFixedHeight(1)
+        div_m.setStyleSheet("background-color: rgba(255, 255, 255, 0.09);")
+        ml.addWidget(div_m)
+
+        self._volume_mixer = VolumeMixerWidget(self._volume_ctrl, self._mixer_container)
+        self._volume_mixer.master_mute_changed.connect(
+            lambda muted: self._vol_btn.setIconName("muted" if muted else "volume")
+        )
+        self._volume_mixer.master_volume_changed.connect(
+            lambda val: self._vol_btn.setIconName("muted" if val == 0 else "volume")
+        )
+        ml.addWidget(self._volume_mixer, 1)
+
+        self._mixer_container.hide()
+        root.addWidget(self._mixer_container, 1)
+
         self._sync_transport_visibility()
 
     def _setup_timers(self) -> None:
@@ -537,6 +545,11 @@ class NusaNotchWindow(QWidget):
         self._viz_timer = QTimer(self)
         self._viz_timer.setInterval(33)
         self._viz_timer.timeout.connect(self._tick_visualizer)
+
+        # Refresh active Windows audio sessions only while mixer drawer is open
+        self._mixer_refresh_timer = QTimer(self)
+        self._mixer_refresh_timer.setInterval(1500)
+        self._mixer_refresh_timer.timeout.connect(self._refresh_mixer_if_open)
 
     # ---- Public API ----
 
@@ -696,8 +709,13 @@ class NusaNotchWindow(QWidget):
         self._mark_activity()
         self._music_peek_timer.stop()
         self._toast_banner.setNotification(item)
-        # If user already has Expanded / Lyrics / Notifications open, only update badge
-        if self._state in (NotchState.EXPANDED, NotchState.LYRICS, NotchState.NOTIFICATIONS):
+        # If user already has Expanded / Lyrics / Notifications / Mixer open, only update badge
+        if self._state in (
+            NotchState.EXPANDED,
+            NotchState.LYRICS,
+            NotchState.NOTIFICATIONS,
+            NotchState.VOLUME_MIXER,
+        ):
             return
         self.set_state(NotchState.NOTIFICATION_TOAST)
         self._toast_hide_timer.start()
@@ -750,6 +768,12 @@ class NusaNotchWindow(QWidget):
         self.set_state(NotchState.NOTIFICATIONS)
         self.notifications_opened.emit()
 
+    def open_volume_mixer(self) -> None:
+        self._toast_hide_timer.stop()
+        self._music_peek_timer.stop()
+        self._mark_activity()
+        self.set_state(NotchState.VOLUME_MIXER)
+
     def set_state(self, state: NotchState) -> None:
         if state != NotchState.MUSIC_PEEK:
             self._music_peek_timer.stop()
@@ -760,6 +784,13 @@ class NusaNotchWindow(QWidget):
         self._state = state
         self._lyrics_btn.setActive(self._lyrics_open)
         self._bell_btn.setActive(state == NotchState.NOTIFICATIONS)
+        self._vol_btn.setActive(state == NotchState.VOLUME_MIXER)
+        if state == NotchState.VOLUME_MIXER:
+            self._volume_mixer.refresh()
+            if not self._mixer_refresh_timer.isActive():
+                self._mixer_refresh_timer.start()
+        else:
+            self._mixer_refresh_timer.stop()
         self._update_visible_panels()
         self._set_targets_for_state(state)
         self._ensure_viz_timer()
@@ -774,8 +805,7 @@ class NusaNotchWindow(QWidget):
     def collapse(self) -> None:
         self._toast_hide_timer.stop()
         self._music_peek_timer.stop()
-        self._volume_open = False
-        self._vol_slider.hide()
+        self._mixer_refresh_timer.stop()
         self._mark_activity()
         self.set_state(self._collapse_target_state())
 
@@ -897,7 +927,7 @@ class NusaNotchWindow(QWidget):
             return (float(self.PEEK_W), float(self.PEEK_H), 20.0, 13.0)
         if state == NotchState.NOTIFICATION_TOAST:
             return (float(self.TOAST_W), float(self.TOAST_H), 22.0, float(self.EAR_W))
-        if state in (NotchState.LYRICS, NotchState.NOTIFICATIONS):
+        if state in (NotchState.LYRICS, NotchState.NOTIFICATIONS, NotchState.VOLUME_MIXER):
             return (float(self.EXPANDED_W), float(self.DRAWER_H), 26.0, float(self.EAR_W))
         return (float(self.EXPANDED_W), float(self.EXPANDED_H), 24.0, float(self.EAR_W))
 
@@ -907,8 +937,13 @@ class NusaNotchWindow(QWidget):
         is_collapsed = s == NotchState.COLLAPSED
         is_peek = s == NotchState.MUSIC_PEEK
         is_toast = s == NotchState.NOTIFICATION_TOAST
-        is_header = s in (NotchState.EXPANDED, NotchState.LYRICS, NotchState.NOTIFICATIONS)
-        is_player = s in (NotchState.EXPANDED, NotchState.LYRICS)
+        is_header = s in (
+            NotchState.EXPANDED,
+            NotchState.LYRICS,
+            NotchState.NOTIFICATIONS,
+            NotchState.VOLUME_MIXER,
+        )
+        is_player = s in (NotchState.EXPANDED, NotchState.LYRICS, NotchState.VOLUME_MIXER)
 
         self._pill_host.setVisible(not is_stub)
         self._collapsed_bar.setVisible(is_collapsed)
@@ -918,6 +953,7 @@ class NusaNotchWindow(QWidget):
         self._player_body.setVisible(is_player)
         self._lyrics_container.setVisible(s == NotchState.LYRICS)
         self._notif_container.setVisible(s == NotchState.NOTIFICATIONS)
+        self._mixer_container.setVisible(s == NotchState.VOLUME_MIXER)
 
         active = self._has_active_track()
         self._mini_dot.setVisible(not active)
@@ -1031,7 +1067,10 @@ class NusaNotchWindow(QWidget):
             if (
                 clicked_edge
                 and not inside
-                and self._state in (NotchState.NOTIFICATIONS, NotchState.NOTIFICATION_TOAST)
+                and (
+                    self._state in (NotchState.NOTIFICATIONS, NotchState.NOTIFICATION_TOAST)
+                    or (self._state == NotchState.VOLUME_MIXER and not self._pinned)
+                )
             ):
                 self.collapse()
 
@@ -1185,28 +1224,30 @@ class NusaNotchWindow(QWidget):
         if not self._pinned and not self._cursor_inside and self._state == NotchState.COLLAPSED:
             self._sync_browser_hide_state()
 
-    def _toggle_volume_slider(self) -> None:
-        self._volume_open = not self._volume_open
-        if self._volume_open:
-            self._vol_slider.blockSignals(True)
-            self._vol_slider.setValue(int(self._volume_ctrl.get_volume() * 100))
-            self._vol_slider.blockSignals(False)
-            self._vol_btn.setIconName("muted" if self._volume_ctrl.is_muted() else "volume")
-        self._vol_slider.setVisible(self._volume_open)
+    def _toggle_volume_mixer(self) -> None:
+        self._mark_activity()
+        if self._state == NotchState.VOLUME_MIXER:
+            self.set_state(NotchState.EXPANDED)
+        else:
+            self.open_volume_mixer()
 
-    def _on_volume_slider_changed(self, value: int) -> None:
-        self._volume_ctrl.set_volume(value / 100.0)
-        if value > 0 and self._volume_ctrl.is_muted():
-            self._volume_ctrl.set_muted(False)
-        self._vol_btn.setIconName("muted" if value == 0 else "volume")
+    def _refresh_mixer_if_open(self) -> None:
+        if self._state == NotchState.VOLUME_MIXER and self.isVisible():
+            self._volume_mixer.refresh()
 
     def _toggle_mute(self, _pos) -> None:
         muted = self._volume_ctrl.toggle_mute()
         if muted is not None:
             self._vol_btn.setIconName("muted" if muted else "volume")
+            if self._state == NotchState.VOLUME_MIXER:
+                self._volume_mixer.refresh()
 
     def _auto_collapse_if_allowed(self) -> None:
-        if self._pinned or self._state in (NotchState.LYRICS, NotchState.NOTIFICATIONS) or self._cursor_inside:
+        if (
+            self._pinned
+            or self._state in (NotchState.LYRICS, NotchState.NOTIFICATIONS, NotchState.VOLUME_MIXER)
+            or self._cursor_inside
+        ):
             return
         self.collapse()
 
