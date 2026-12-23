@@ -26,6 +26,7 @@ class MediaController(QObject):
     spectrum_updated = Signal(list, float)
     status_changed = Signal(str)
     phone_connected = Signal()
+    _poll_soon_requested = Signal()
 
     def __init__(self, source_mode: str = "auto", parent: Optional[QObject] = None) -> None:
         super().__init__(parent)
@@ -57,6 +58,9 @@ class MediaController(QObject):
         self._poll_timer = QTimer(self)
         self._poll_timer.setInterval(1000)
         self._poll_timer.timeout.connect(self._trigger_background_poll)
+        self._poll_soon_requested.connect(
+            lambda: QTimer.singleShot(450, self._trigger_background_poll)
+        )
 
         self._smtc_loop = asyncio.new_event_loop()
         self._smtc_thread = threading.Thread(
@@ -135,6 +139,21 @@ class MediaController(QObject):
         elif source == MediaSourceType.SMTC:
             asyncio.run_coroutine_threadsafe(self._smtc.send_command(action), self._smtc_loop)
             QTimer.singleShot(250, self._trigger_background_poll)
+
+    def toggle_like(self) -> None:
+        """Toggle Like/Save on the active Android ADB track (Spotify / YouTube Music)."""
+        if self._active_track.source != MediaSourceType.ADB or not self._active_track.can_like:
+            return
+        expected_id = self._active_identity
+
+        def _worker() -> None:
+            ok, new_liked, _msg = self._adb.toggle_like()
+            if ok and new_liked is not None and self._active_identity == expected_id:
+                self._active_track.is_liked = new_liked
+                self.track_changed.emit(self._active_track)
+            self._poll_soon_requested.emit()
+
+        threading.Thread(target=_worker, name="ToggleLikeWorker", daemon=True).start()
 
     def _on_bt_spectrum(self, bands: list[float], rms: float) -> None:
         # Emitted safely via Qt queued connection to main thread
@@ -267,6 +286,8 @@ class MediaController(QObject):
             new_id = track.identity_key()
             prev_id = self._active_identity
             prev_state = self._active_track.playback_state
+            prev_liked = self._active_track.is_liked
+            prev_can_like = self._active_track.can_like
 
             # Preserve cover/duration if same track
             if new_id and new_id == prev_id:
@@ -276,7 +297,12 @@ class MediaController(QObject):
                     track.duration_sec = self._active_track.duration_sec
 
             self._active_track = track
-            changed = new_id != prev_id or (track.playback_state != prev_state)
+            changed = (
+                new_id != prev_id
+                or track.playback_state != prev_state
+                or track.is_liked != prev_liked
+                or track.can_like != prev_can_like
+            )
 
             if new_id != prev_id:
                 self._active_identity = new_id

@@ -26,7 +26,62 @@ _TITLE_RE = re.compile(r"METADATA_KEY_(?:DISPLAY_)?TITLE\s*=\s*(.+)")
 _ARTIST_RE = re.compile(r"METADATA_KEY_(?:ALBUM_)?ARTIST\s*=\s*(.+)")
 _ALBUM_RE = re.compile(r"METADATA_KEY_ALBUM\s*=\s*(.+)")
 _ACTIVE_RE = re.compile(r"\bactive=(true|false)\b", re.IGNORECASE)
+_CUSTOM_ACTIONS_RE = re.compile(r"custom actions=\[([^\]]*)\]", re.IGNORECASE)
+_ACTION_NAME_RE = re.compile(r"Action:mName='([^,']+)")
+_RATING_TYPE_RE = re.compile(r"\brating type=(\d+)\b", re.IGNORECASE)
 _SPLIT_MARKER = "__NUSA_SPLIT__"
+_REMOTE_MEDIA_DEX = "/data/local/tmp/bentobar-media.dex"
+_LIKED_OK_RE = re.compile(r"new_liked=(true|false)", re.IGNORECASE)
+
+_LIKE_IGNORE_WORDS = (
+    "radio", "aleatorio", "shuffle", "repetir", "repeat",
+    "no me gusta", "dislike", "thumbs down", "thumb down",
+)
+_LIKE_REMOVE_WORDS = (
+    "eliminar de", "quitar", "remove from", "remove thumb",
+    "unlike", "unfavorite", "ya te gusta",
+)
+_LIKE_ADD_WORDS = (
+    "agregar a", "añadir a", "anadir a", "add to",
+    "thumbs up", "me gusta", "like", "guardar",
+)
+
+
+def find_media_helper_dex() -> Optional[Path]:
+    """Locate bundled bentobar-media.dex (PyInstaller _MEIPASS, frozen dir, or repo assets)."""
+    candidates: list[Path] = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "assets" / "bentobar-media.dex")
+    if getattr(sys, "frozen", False):
+        candidates.append(Path(sys.executable).resolve().parent / "assets" / "bentobar-media.dex")
+    candidates.append(Path(__file__).resolve().parent.parent.parent / "assets" / "bentobar-media.dex")
+    for p in candidates:
+        if p.exists():
+            return p
+    return None
+
+
+def _parse_like_state(block: str) -> tuple[bool, bool]:
+    """Inspect a dumpsys media_session block and return (can_like, is_liked)."""
+    ca_m = _CUSTOM_ACTIONS_RE.search(block)
+    if ca_m:
+        raw_actions = ca_m.group(1)
+        for name_m in _ACTION_NAME_RE.finditer(raw_actions):
+            name_low = name_m.group(1).strip().lower()
+            if any(w in name_low for w in _LIKE_IGNORE_WORDS):
+                continue
+            if any(w in name_low for w in _LIKE_REMOVE_WORDS):
+                return (True, True)
+            if any(w in name_low for w in _LIKE_ADD_WORDS):
+                return (True, False)
+
+    if "package=com.google.android.apps.youtube.music" in block.lower():
+        return (True, False)
+    rt_m = _RATING_TYPE_RE.search(block)
+    if rt_m and rt_m.group(1) in ("1", "2"):
+        return (True, False)
+    return (False, False)
 
 
 def find_adb_executable() -> Optional[str]:
@@ -77,6 +132,7 @@ class AdbSource:
         self._connected_serial: Optional[str] = None
         self._last_conn_status: tuple[str, Optional[str]] = ("disconnected", None)
         self._model_cache: dict[str, str] = {}
+        self._pushed_dex_serials: dict[str, int] = {}
 
     @property
     def available(self) -> bool:
@@ -312,6 +368,7 @@ class AdbSource:
                 position_sec = min(position_sec, duration_sec)
 
             pb_state = PlaybackState.PLAYING if state_num == 3 else PlaybackState.PAUSED
+            can_like, is_liked = _parse_like_state(block)
             track = TrackInfo(
                 title=title,
                 artist=artist if artist.lower() != "null" else "",
@@ -322,6 +379,8 @@ class AdbSource:
                 source=MediaSourceType.ADB,
                 source_label=source_label,
                 can_control=True,
+                can_like=can_like,
+                is_liked=is_liked,
             )
 
             score = (1 if pb_state == PlaybackState.PLAYING else 0, 1 if is_active else 0)
@@ -347,3 +406,57 @@ class AdbSource:
             return False
         res = self._run(["-s", serial, "shell", "input", "keyevent", keycode], timeout=2.0)
         return res is not None
+
+    def _ensure_media_helper_pushed(self, serial: str) -> bool:
+        """Ensure assets/bentobar-media.dex is present on the connected device."""
+        dex = find_media_helper_dex()
+        if dex is None or not dex.exists():
+            return False
+        local_size = dex.stat().st_size
+        if self._pushed_dex_serials.get(serial) == local_size:
+            return True
+
+        stat_out = self._run(
+            ["-s", serial, "shell", f"wc -c < {_REMOTE_MEDIA_DEX} 2>/dev/null || echo 0"],
+            timeout=2.5,
+        )
+        remote_size = 0
+        if stat_out:
+            tok = stat_out.strip().split()
+            if tok and tok[0].isdigit():
+                remote_size = int(tok[0])
+        if remote_size == local_size:
+            self._pushed_dex_serials[serial] = local_size
+            return True
+
+        ok, _out = self._run_with_status(
+            ["-s", serial, "push", str(dex), _REMOTE_MEDIA_DEX],
+            timeout=6.0,
+        )
+        if ok:
+            self._pushed_dex_serials[serial] = local_size
+            return True
+        return False
+
+    def toggle_like(self) -> tuple[bool, Optional[bool], str]:
+        """Toggle Like/Save state on the active Android media session via BentoMediaAction."""
+        serial = self.has_connected_device()
+        if not serial:
+            return False, None, "No hay celular conectado por ADB."
+        if not self._ensure_media_helper_pushed(serial):
+            return False, None, "No se pudo copiar bentobar-media.dex al celular."
+
+        ok, out = self._run_with_status(
+            [
+                "-s",
+                serial,
+                "shell",
+                f"CLASSPATH={_REMOTE_MEDIA_DEX} app_process / BentoMediaAction toggle_like",
+            ],
+            timeout=4.5,
+        )
+        if ok and out.startswith("OK "):
+            m = _LIKED_OK_RE.search(out)
+            new_liked = (m.group(1).lower() == "true") if m else None
+            return True, new_liked, out
+        return False, None, out or "No se pudo cambiar el estado de Me gusta."

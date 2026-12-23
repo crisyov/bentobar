@@ -67,6 +67,7 @@ class NusaNotchWindow(QWidget):
 
     detect_requested = Signal()
     playback_command = Signal(str)
+    like_toggled = Signal()
     pin_changed = Signal(bool)
     lyrics_offset_changed = Signal(float)
     romanize_toggled = Signal(bool)
@@ -348,6 +349,12 @@ class NusaNotchWindow(QWidget):
         meta_col.addWidget(self._artist_lbl)
         meta_col.addStretch(1)
         mid_row.addLayout(meta_col, 1)
+
+        self._like_btn = NusaIconButton("heart", size=32, parent=self._player_body)
+        self._like_btn.setToolTip("Agregar a Me gusta")
+        self._like_btn.clicked.connect(self._on_like_clicked)
+        self._like_btn.hide()
+        mid_row.addWidget(self._like_btn, 0, Qt.AlignmentFlag.AlignVCenter)
         el.addLayout(mid_row)
 
         # Minimalist symmetric audio spectrum visualizer
@@ -1130,6 +1137,12 @@ class NusaNotchWindow(QWidget):
             self._play_btn.setIconName(
                 "pause" if t.playback_state == PlaybackState.PLAYING else "play"
             )
+            self._like_btn.setVisible(t.can_like)
+            if t.can_like:
+                self._like_btn.setIconName("heart_filled" if t.is_liked else "heart")
+                self._like_btn.setToolTip(
+                    "Quitar de Me gusta" if t.is_liked else "Agregar a Me gusta"
+                )
         else:
             self._title_lbl.setText("Sin reproducción")
             self._artist_lbl.setText(self._status_hint or "Conecta tu celular por USB o reproduce música")
@@ -1143,6 +1156,7 @@ class NusaNotchWindow(QWidget):
                 "background-color: #1B2838; border: 2px solid #4C88D0; border-radius: 5px;"
             )
             self._play_btn.setIconName("play")
+            self._like_btn.hide()
 
         self._sync_transport_visibility()
         self._update_progress_labels()
@@ -1179,6 +1193,17 @@ class NusaNotchWindow(QWidget):
             self.set_state(NotchState.EXPANDED)
         else:
             self.set_state(NotchState.LYRICS)
+
+    def _on_like_clicked(self) -> None:
+        if not self._track.can_like:
+            return
+        self._mark_activity()
+        self._track.is_liked = not self._track.is_liked
+        self._like_btn.setIconName("heart_filled" if self._track.is_liked else "heart")
+        self._like_btn.setToolTip(
+            "Quitar de Me gusta" if self._track.is_liked else "Agregar a Me gusta"
+        )
+        self.like_toggled.emit()
 
     def _toggle_notifications_panel(self) -> None:
         self._mark_activity()

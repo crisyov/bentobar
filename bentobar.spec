@@ -44,6 +44,9 @@ if icon_file.exists():
 scrcpy_srv = ROOT / "assets" / "scrcpy-server-v5.1"
 if scrcpy_srv.exists():
     datas.append((str(scrcpy_srv), "assets"))
+media_dex = ROOT / "assets" / "bentobar-media.dex"
+if media_dex.exists():
+    datas.append((str(media_dex), "assets"))
 
 # Locate and bundle ADB platform-tools binaries (adb.exe + DLLs)
 adb_exe = shutil.which("adb")

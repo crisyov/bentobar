@@ -690,6 +690,25 @@ class NusaIconButton(QPushButton):
             painter.drawRoundedRect(QRectF(cx - 7.0, cy - 0.5, 2.8, 5.8), 1.2, 1.2)
             painter.drawRoundedRect(QRectF(cx + 4.2, cy - 0.5, 2.8, 5.8), 1.2, 1.2)
 
+        elif name in ("heart", "heart_filled"):
+            heart = QPainterPath()
+            heart.moveTo(cx, cy + 5.8)
+            heart.cubicTo(cx - 7.4, cy + 1.0, cx - 7.6, cy - 5.4, cx - 3.6, cy - 5.4)
+            heart.cubicTo(cx - 1.5, cy - 5.4, cx - 0.3, cy - 3.8, cx, cy - 2.6)
+            heart.cubicTo(cx + 0.3, cy - 3.8, cx + 1.5, cy - 5.4, cx + 3.6, cy - 5.4)
+            heart.cubicTo(cx + 7.6, cy - 5.4, cx + 7.4, cy + 1.0, cx, cy + 5.8)
+            if name == "heart_filled":
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor("#FF4D6D"))
+                painter.drawPath(heart)
+            else:
+                pen = QPen(fg, 1.55)
+                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+                painter.setPen(pen)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawPath(heart)
+
 
 class AppIconBadge(QWidget):
     """Vector-rendered app badge icon for notifications and unread counters."""

@@ -70,6 +70,8 @@ class TrackInfo:
     cover_bytes: Optional[bytes] = None
     fallback_lyrics: str = ""
     can_control: bool = False
+    can_like: bool = False
+    is_liked: bool = False
     track_key: str = ""
 
     def identity_key(self) -> str:

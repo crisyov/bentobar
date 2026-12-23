@@ -44,7 +44,7 @@ class _StartupUpdateBridge(QObject):
 def _run_self_check(out_file: str = "") -> int:
     """Verify bundled features (Romaji, ADB, UIA COM) inside source or frozen EXE."""
     from src.lyrics.romanizer import romanize_line
-    from src.sources.adb_source import find_adb_executable
+    from src.sources.adb_source import find_adb_executable, find_media_helper_dex
     from src.sources.bt_audio_receiver import _BT_WINRT_AVAILABLE
     from src.sources.usb_audio_bridge import find_scrcpy_server
     from src.sources.win_notifications import _UiaNotificationHandler
@@ -54,6 +54,7 @@ def _run_self_check(out_file: str = "") -> int:
     jp = romanize_line("夜に駆ける")
     kr = romanize_line("영원히")
     adb_path = find_adb_executable() or ""
+    media_dex = str(find_media_helper_dex() or "")
     scrcpy_srv = str(find_scrcpy_server() or "")
     bt_ok = bool(_BT_WINRT_AVAILABLE)
     uia = _UiaNotificationHandler()
@@ -67,6 +68,7 @@ def _run_self_check(out_file: str = "") -> int:
         ("yoru" in jp)
         and (kr.lower() == "yeongwonhi")
         and bool(adb_path)
+        and bool(media_dex)
         and bool(scrcpy_srv)
         and bt_ok
         and uia_ok
@@ -74,7 +76,7 @@ def _run_self_check(out_file: str = "") -> int:
     )
     report = (
         f"SELF_CHECK_OK={ok}\nJP={jp}\nKR={kr}\nADB={adb_path}\n"
-        f"SCRCPY_SRV={scrcpy_srv}\nBT_WINRT={bt_ok}\nUIA={uia_ok}\nTAB_UIA={tab_uia_ok}\n"
+        f"MEDIA_DEX={media_dex}\nSCRCPY_SRV={scrcpy_srv}\nBT_WINRT={bt_ok}\nUIA={uia_ok}\nTAB_UIA={tab_uia_ok}\n"
     )
     if out_file:
         Path(out_file).write_text(report, encoding="utf-8")
@@ -190,6 +192,7 @@ def main() -> int:
     # Wire UI -> controller / config
     notch.detect_requested.connect(controller.trigger_detect_now)
     notch.playback_command.connect(controller.send_playback_command)
+    notch.like_toggled.connect(controller.toggle_like)
 
     def on_pin_changed(pinned: bool) -> None:
         cfg.pinned = pinned

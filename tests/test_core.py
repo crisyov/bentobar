@@ -20,7 +20,7 @@ from src.lyrics.romanizer import romanize_line
 from src.models import NotificationItem
 from src.utils.updater import _clean_subprocess_env, build_swap_ps1_script, parse_version
 from src.utils.window_detector import has_tab_overlapping_band, is_browser_behind_notch_hwnd
-from src.sources.adb_source import AdbSource
+from src.sources.adb_source import AdbSource, find_media_helper_dex
 from src.sources.audio_recognizer import AudioLoopbackRecognizer
 from src.sources.bt_audio_receiver import BtAudioReceiver
 from src.sources.phone_audio_manager import PhoneAudioManager
@@ -157,7 +157,52 @@ Sessions Stack - have 1 sessions:
     assert mp.title == "Linea Del Perreo"
     assert mp.artist == "Uzielito Mix, Yeri Mua, El Jordan 23, Dj Kiire"
     assert mp.album == "Linea Del Perreo"
-    print("[PASS] ADB media_session parser + multi-artist & Android 13/14 Xiaomi format")
+
+    sp_unliked = """
+  Sessions Stack - have 1 sessions:
+    spotify-media-session com.spotify.music/spotify-media-session (userId=0)
+      package=com.spotify.music
+      active=true
+      rating type=2
+      state=PlaybackState {state=PLAYING(3), position=1000, buffered position=0, speed=1.0, updated=1000, custom actions=[Action:mName='Agregar a la colección, mIcon=1, Action:mName='Iniciar radio, mIcon=2]}
+      metadata: size=21, description=Dance All Night, FOVOS, Dance All Night
+"""
+    sp1 = adb._parse_media_session_dump(sp_unliked, phone_uptime_ms=1000.0)
+    assert sp1 is not None and sp1.can_like is True and sp1.is_liked is False
+
+    sp_liked = sp_unliked.replace("Agregar a la colección", "Eliminar de la colección")
+    sp2 = adb._parse_media_session_dump(sp_liked, phone_uptime_ms=1000.0)
+    assert sp2 is not None and sp2.can_like is True and sp2.is_liked is True
+
+    yt_unliked = """
+  Sessions Stack - have 1 sessions:
+    YouTubeMusic com.google.android.apps.youtube.music/1 (userId=0)
+      package=com.google.android.apps.youtube.music
+      active=true
+      state=PlaybackState {state=PLAYING(3), position=1000, buffered position=0, speed=1.0, updated=1000, custom actions=[Action:mName='Thumbs up, mIcon=1, Action:mName='Thumbs down, mIcon=2]}
+      metadata: size=10, description=Test Track, Test Artist, Test Album
+"""
+    yt1 = adb._parse_media_session_dump(yt_unliked, phone_uptime_ms=1000.0)
+    assert yt1 is not None and yt1.can_like is True and yt1.is_liked is False
+
+    yt_liked = yt_unliked.replace("Thumbs up", "Remove thumbs up")
+    yt2 = adb._parse_media_session_dump(yt_liked, phone_uptime_ms=1000.0)
+    assert yt2 is not None and yt2.can_like is True and yt2.is_liked is True
+
+    no_like_dump = """
+  Sessions Stack - have 1 sessions:
+    generic com.example.player/1 (userId=0)
+      package=com.example.player
+      active=true
+      state=PlaybackState {state=PLAYING(3), position=1000, buffered position=0, speed=1.0, updated=1000, custom actions=[Action:mName='Iniciar radio, mIcon=1]}
+      metadata: size=3, description=Podcast Ep 1, Host, Show
+"""
+    nl = adb._parse_media_session_dump(no_like_dump, phone_uptime_ms=1000.0)
+    assert nl is not None and nl.can_like is False and nl.is_liked is False
+
+    dex = find_media_helper_dex()
+    assert dex is not None and dex.exists() and dex.stat().st_size > 500, "bentobar-media.dex missing"
+    print("[PASS] ADB media_session parser + like state & bentobar-media.dex")
 
 
 def test_cover_art_metadata_fetch() -> None:
