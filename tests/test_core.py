@@ -478,9 +478,9 @@ def test_apple_ui_and_no_focus_steal() -> None:
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
     from src.models import QueueTrackItem
-    from src.ui.notch_window import NusaNotchWindow
+    from src.ui.notch_window import NotchState, NusaNotchWindow
     from src.ui.queue_widget import QueueWidget
-    from src.ui.widgets import NotchProgressBar
+    from src.ui.widgets import NotchProgressBar, UpdateBannerWidget
 
     _ = QApplication.instance() or QApplication([])
     notch = NusaNotchWindow(auto_hide_on_browser=False)
@@ -489,6 +489,15 @@ def test_apple_ui_and_no_focus_steal() -> None:
         pb = NotchProgressBar()
         pb.setSeekable(True)
         pb.setProgress(0.45)
+
+        ub = UpdateBannerWidget()
+        ub.setVersion("v1.9.0")
+        assert "1.9.0" in ub._subtitle.text()
+
+        notch.show_update_banner("1.9.0")
+        assert notch._state == NotchState.UPDATE_BANNER
+        notch._on_update_later_clicked()
+        assert notch._state == NotchState.COLLAPSED
 
         qw = QueueWidget()
         qw.setItems(
@@ -500,7 +509,7 @@ def test_apple_ui_and_no_focus_steal() -> None:
         assert qw._count_lbl.text() == "2"
     finally:
         notch.stop_watchers()
-    print("[PASS] Apple-style UI, interactive scrubber, QueueWidget & WindowDoesNotAcceptFocus")
+    print("[PASS] Apple-style UI, interactive scrubber, QueueWidget, UpdateBanner & WindowDoesNotAcceptFocus")
 
 
 if __name__ == "__main__":

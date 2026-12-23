@@ -30,7 +30,7 @@ Tu cajita compacta en el borde superior de Windows 11 con animación fluida a 60
 ## Instalación en otros equipos (sin Python)
 
 Descarga desde [GitHub Releases](https://github.com/crisyov/bentobar/releases):
-- **`BentoBar-Setup-v1.8.0.exe`**: instalador para Windows 11 (sin requerir permisos de administrador, crea acceso directo e inicio automático opcional).
+- **`BentoBar-Setup-v1.8.1.exe`**: instalador para Windows 11 (sin requerir permisos de administrador, crea acceso directo e inicio automático opcional).
 - **`BentoBar.exe`**: versión portable de un solo archivo (incluye `adb.exe`, `scrcpy-server-v5.1`, receptor Bluetooth nativo, diccionarios de Romaji y auto-actualizador desde GitHub).
 
 ## Cómo iniciar desde código fuente
@@ -45,7 +45,7 @@ Haz doble clic en **`Iniciar_BentoBar.vbs`** (en segundo plano sin consola) o en
 
 ## Actualizaciones desde GitHub
 
-- La app revisa automáticamente si hay nuevas versiones publicadas en **GitHub Releases** (`crisyov/bentobar`) y también puedes pulsar **Buscar actualizaciones...** en el menú de la bandeja del sistema para descargar e instalar mejoras en un clic.
+- La app revisa automáticamente al iniciar y cada 30 minutos si hay nuevas versiones publicadas en **GitHub Releases** (`crisyov/bentobar`), mostrando un **aviso compacto en el notch** con los botones **Más tarde** y **Actualizar** en un clic (sin robar el foco), y también puedes pulsar **Buscar actualizaciones...** en la bandeja del sistema.
 - Para publicar una nueva versión en GitHub:
   1. Actualiza `__version__` en `src/__init__.py` y `MyAppVersion` en `installer/BentoBar.iss`.
   2. Compila `BentoBar.exe` e instalador con `.\scripts\build_exe.ps1`.

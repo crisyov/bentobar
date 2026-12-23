@@ -40,7 +40,13 @@ class UpdateDialog(QDialog):
     _install_done = Signal(bool, str)
     restart_app_requested = Signal()
 
-    def __init__(self, project_root: Path, parent: Optional[QWidget] = None) -> None:
+    def __init__(
+        self,
+        project_root: Path,
+        initial_info: Optional[UpdateInfo] = None,
+        auto_start: bool = False,
+        parent: Optional[QWidget] = None,
+    ) -> None:
         super().__init__(parent)
         self._project_root = project_root
         self._info: Optional[UpdateInfo] = None
@@ -143,7 +149,12 @@ class UpdateDialog(QDialog):
         row.addWidget(self._close_btn)
         layout.addLayout(row)
 
-        self._start_check()
+        if initial_info is not None:
+            self._on_check_done(initial_info)
+            if auto_start and initial_info.has_update and self._install_btn.isEnabled():
+                QTimer.singleShot(150, self._start_install)
+        else:
+            self._start_check()
 
     def _start_check(self) -> None:
         self._recheck_btn.setEnabled(False)

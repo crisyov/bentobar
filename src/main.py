@@ -341,8 +341,12 @@ def main() -> int:
     def on_autostart_toggled(enabled: bool) -> None:
         set_autostart_enabled(enabled, project_root)
 
-    def open_update_dialog() -> None:
-        dlg = UpdateDialog(project_root)
+    latest_update_info: dict[str, Optional[object]] = {"info": None}
+    notified_versions: set[str] = set()
+
+    def open_update_dialog(auto_start: bool = False) -> None:
+        init_info = latest_update_info["info"] if auto_start else None
+        dlg = UpdateDialog(project_root, initial_info=init_info, auto_start=auto_start)
         dlg.restart_app_requested.connect(shutdown)
         dlg.exec()
 
@@ -351,18 +355,24 @@ def main() -> int:
     def on_startup_update_found(info) -> None:
         if not info.has_update:
             return
+        latest_update_info["info"] = info
+        if info.latest_version in notified_versions:
+            return
+        notified_versions.add(info.latest_version)
         notif_monitor.inject_external_notification(
             NotificationItem(
                 notif_id=-9999,
                 app_id="BentoBar.Update",
                 app_name="BentoBar",
-                app_color="#5CE1A6",
+                app_color="#5CC2FF",
                 title=f"Actualización disponible: v{info.latest_version}",
                 body="Haz clic aquí para ver las novedades e instalarla.",
                 timestamp_str="GitHub",
                 is_read=False,
-            )
+            ),
+            emit_toast=False,
         )
+        notch.show_update_banner(info.latest_version)
 
     update_bridge.update_found.connect(on_startup_update_found)
 
@@ -378,7 +388,8 @@ def main() -> int:
     notch.detach_lyrics_requested.connect(open_floating_lyrics)
     notch.suppress_toasts_toggled.connect(on_suppress_toasts_toggled)
     notch.open_dnd_requested.connect(open_windows_dnd_settings)
-    notch.update_notification_clicked.connect(open_update_dialog)
+    notch.update_notification_clicked.connect(lambda: open_update_dialog(auto_start=False))
+    notch.update_now_requested.connect(lambda: open_update_dialog(auto_start=True))
     notch.audio_bridge_requested.connect(open_audio_dialog)
 
     floating_lyrics.offset_changed.connect(on_offset_changed)
@@ -411,7 +422,7 @@ def main() -> int:
     tray.monitor_changed.connect(on_monitor_changed)
     tray.adb_dialog_requested.connect(open_adb_dialog)
     tray.autostart_toggled.connect(on_autostart_toggled)
-    tray.check_updates_requested.connect(open_update_dialog)
+    tray.check_updates_requested.connect(lambda: open_update_dialog(auto_start=False))
     tray.quit_requested.connect(shutdown)
 
     notch.show()
@@ -463,18 +474,23 @@ def main() -> int:
 
         QTimer.singleShot(200, lambda: notch.set_state(NotchState.MUSIC_PEEK))
         QTimer.singleShot(450, lambda: notch.set_state(NotchState.HIDDEN_STUB))
-        QTimer.singleShot(650, lambda: notch.show_notification_toast(demo_lightshot))
-        QTimer.singleShot(950, lambda: notch.set_state(NotchState.EXPANDED))
-        QTimer.singleShot(1200, lambda: notch.set_state(NotchState.LYRICS))
-        QTimer.singleShot(1500, open_floating_lyrics)
-        QTimer.singleShot(1800, lambda: notch.set_state(NotchState.NOTIFICATIONS))
-        QTimer.singleShot(2150, lambda: notch.set_state(NotchState.COLLAPSED))
-        QTimer.singleShot(2450, shutdown)
+        QTimer.singleShot(650, lambda: notch.show_update_banner("1.9.0"))
+        QTimer.singleShot(950, lambda: notch.show_notification_toast(demo_lightshot))
+        QTimer.singleShot(1200, lambda: notch.set_state(NotchState.EXPANDED))
+        QTimer.singleShot(1450, lambda: notch.set_state(NotchState.LYRICS))
+        QTimer.singleShot(1750, open_floating_lyrics)
+        QTimer.singleShot(2000, lambda: notch.set_state(NotchState.NOTIFICATIONS))
+        QTimer.singleShot(2300, lambda: notch.set_state(NotchState.COLLAPSED))
+        QTimer.singleShot(2600, shutdown)
     else:
         controller.start()
         phone_audio.start()
         notif_monitor.start()
         QTimer.singleShot(6000, start_silent_update_check)
+        periodic_update_timer = QTimer(notch)
+        periodic_update_timer.setInterval(1_800_000)  # 30 minutes
+        periodic_update_timer.timeout.connect(start_silent_update_check)
+        periodic_update_timer.start()
 
     return app.exec()
 

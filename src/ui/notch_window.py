@@ -38,6 +38,7 @@ from src.ui.widgets import (
     NusaIconButton,
     RoundedCoverLabel,
     UnreadNotifPill,
+    UpdateBannerWidget,
 )
 from src.utils.volume import SystemVolumeController
 from src.utils.window_detector import TabOverlapWatcher
@@ -54,6 +55,7 @@ class NotchState(str, Enum):
     COLLAPSED = "collapsed"
     MUSIC_PEEK = "music_peek"
     NOTIFICATION_TOAST = "notification_toast"
+    UPDATE_BANNER = "update_banner"
     EXPANDED = "expanded"
     LYRICS = "lyrics"
     QUEUE = "queue"
@@ -89,6 +91,7 @@ class NusaNotchWindow(QWidget):
     suppress_toasts_toggled = Signal(bool)
     open_dnd_requested = Signal()
     update_notification_clicked = Signal()
+    update_now_requested = Signal()
     audio_bridge_requested = Signal()
 
     CANVAS_W = 556
@@ -104,6 +107,8 @@ class NusaNotchWindow(QWidget):
     COLLAPSED_H = 38
     PEEK_W = 368
     PEEK_H = 74
+    UPDATE_W = 456
+    UPDATE_H = 68
     TOAST_W = 516
     TOAST_H = 114
     EXPANDED_W = 504
@@ -274,6 +279,14 @@ class NusaNotchWindow(QWidget):
         self._toast_banner.dismiss_clicked.connect(self._on_toast_dismissed)
         self._toast_banner.hide()
         root.addWidget(self._toast_banner)
+
+        # ---- 2b. COMPACT NUSA-STYLE UPDATE BANNER ----
+        self._update_banner = UpdateBannerWidget(self._pill_host)
+        self._update_banner.setFixedHeight(self.UPDATE_H - 10)
+        self._update_banner.later_clicked.connect(self._on_update_later_clicked)
+        self._update_banner.update_clicked.connect(self._on_update_now_clicked)
+        self._update_banner.hide()
+        root.addWidget(self._update_banner)
 
         # ---- 3. SHARED TOP CLOCK HEADER (for EXPANDED, LYRICS, NOTIFICATIONS) ----
         self._header_bar = QWidget(self._pill_host)
@@ -652,6 +665,11 @@ class NusaNotchWindow(QWidget):
         self._music_peek_timer.setInterval(4000)
         self._music_peek_timer.timeout.connect(self._on_music_peek_timeout)
 
+        self._update_banner_timer = QTimer(self)
+        self._update_banner_timer.setSingleShot(True)
+        self._update_banner_timer.setInterval(15000)
+        self._update_banner_timer.timeout.connect(self._on_update_banner_timeout)
+
         # 30fps visualizer animation timer (auto-stops when idle)
         self._viz_timer = QTimer(self)
         self._viz_timer.setInterval(33)
@@ -818,18 +836,35 @@ class NusaNotchWindow(QWidget):
         else:
             self._detect_pill.setText("Actualizar")
 
-    def show_notification_toast(self, item: NotificationItem) -> None:
-        """Pop open a wide momentary banner when a Windows notification arrives."""
-        self._mark_activity()
+    def show_update_banner(self, version: str) -> None:
+        """Display the compact NUSA/Apple-style update available pill inside the notch."""
+        self._update_banner.setVersion(version)
         self._music_peek_timer.stop()
-        self._toast_banner.setNotification(item)
-        # If user already has Expanded / Lyrics / Queue / Notifications / Mixer open, only update badge
+        self._toast_hide_timer.stop()
         if self._state in (
             NotchState.EXPANDED,
             NotchState.LYRICS,
             NotchState.QUEUE,
             NotchState.NOTIFICATIONS,
             NotchState.VOLUME_MIXER,
+        ):
+            return
+        self.set_state(NotchState.UPDATE_BANNER)
+        self._update_banner_timer.start(15000)
+
+    def show_notification_toast(self, item: NotificationItem) -> None:
+        """Pop open a wide momentary banner when a Windows notification arrives."""
+        self._mark_activity()
+        self._music_peek_timer.stop()
+        self._toast_banner.setNotification(item)
+        # If user already has Expanded / Lyrics / Queue / Notifications / Mixer / Update open, only update badge
+        if self._state in (
+            NotchState.EXPANDED,
+            NotchState.LYRICS,
+            NotchState.QUEUE,
+            NotchState.NOTIFICATIONS,
+            NotchState.VOLUME_MIXER,
+            NotchState.UPDATE_BANNER,
         ):
             return
         self.set_state(NotchState.NOTIFICATION_TOAST)
@@ -892,6 +927,8 @@ class NusaNotchWindow(QWidget):
     def set_state(self, state: NotchState) -> None:
         if state != NotchState.MUSIC_PEEK:
             self._music_peek_timer.stop()
+        if state != NotchState.UPDATE_BANNER:
+            self._update_banner_timer.stop()
         if state == NotchState.LYRICS:
             self._lyrics_open = True
         else:
@@ -923,6 +960,7 @@ class NusaNotchWindow(QWidget):
     def collapse(self) -> None:
         self._toast_hide_timer.stop()
         self._music_peek_timer.stop()
+        self._update_banner_timer.stop()
         self._mixer_refresh_timer.stop()
         self._mark_activity()
         self.set_state(self._collapse_target_state())
@@ -1043,6 +1081,8 @@ class NusaNotchWindow(QWidget):
             return (float(self._collapsed_target_width_px()), float(self.COLLAPSED_H), 17.0, 11.0)
         if state == NotchState.MUSIC_PEEK:
             return (float(self.PEEK_W), float(self.PEEK_H), 20.0, 13.0)
+        if state == NotchState.UPDATE_BANNER:
+            return (float(self.UPDATE_W), float(self.UPDATE_H), 20.0, 13.0)
         if state == NotchState.NOTIFICATION_TOAST:
             return (float(self.TOAST_W), float(self.TOAST_H), 22.0, float(self.EAR_W))
         if state in (
@@ -1059,6 +1099,7 @@ class NusaNotchWindow(QWidget):
         is_stub = s == NotchState.HIDDEN_STUB
         is_collapsed = s == NotchState.COLLAPSED
         is_peek = s == NotchState.MUSIC_PEEK
+        is_update = s == NotchState.UPDATE_BANNER
         is_toast = s == NotchState.NOTIFICATION_TOAST
         is_header = s in (
             NotchState.EXPANDED,
@@ -1077,6 +1118,7 @@ class NusaNotchWindow(QWidget):
         self._pill_host.setVisible(not is_stub)
         self._collapsed_bar.setVisible(is_collapsed)
         self._music_peek_bar.setVisible(is_peek)
+        self._update_banner.setVisible(is_update)
         self._toast_banner.setVisible(is_toast)
         self._header_bar.setVisible(is_header)
         self._player_body.setVisible(is_player)
@@ -1169,6 +1211,8 @@ class NusaNotchWindow(QWidget):
             self._hover_collapse_timer.stop()
             if self._state == NotchState.NOTIFICATION_TOAST:
                 self._toast_hide_timer.stop()
+            elif self._state == NotchState.UPDATE_BANNER:
+                self._update_banner_timer.stop()
             elif self._state == NotchState.MUSIC_PEEK:
                 self._music_peek_timer.stop()
                 self._hover_expand_timer.start()
@@ -1179,6 +1223,8 @@ class NusaNotchWindow(QWidget):
             self._hover_expand_timer.stop()
             if self._state == NotchState.NOTIFICATION_TOAST:
                 self._toast_hide_timer.start(2600)
+            elif self._state == NotchState.UPDATE_BANNER:
+                self._update_banner_timer.start(4500)
             elif self._state == NotchState.MUSIC_PEEK:
                 self._music_peek_timer.start(1600)
             elif self._state == NotchState.EXPANDED and not self._pinned:
@@ -1198,7 +1244,11 @@ class NusaNotchWindow(QWidget):
                 clicked_edge
                 and not inside
                 and (
-                    self._state in (NotchState.NOTIFICATIONS, NotchState.NOTIFICATION_TOAST)
+                    self._state in (
+                        NotchState.NOTIFICATIONS,
+                        NotchState.NOTIFICATION_TOAST,
+                        NotchState.UPDATE_BANNER,
+                    )
                     or (
                         self._state in (NotchState.VOLUME_MIXER, NotchState.QUEUE)
                         and not self._pinned
@@ -1400,6 +1450,19 @@ class NusaNotchWindow(QWidget):
 
     def _on_music_peek_timeout(self) -> None:
         if self._state == NotchState.MUSIC_PEEK and not self._cursor_inside:
+            self.set_state(self._collapse_target_state())
+
+    def _on_update_later_clicked(self) -> None:
+        self._update_banner_timer.stop()
+        self.set_state(self._collapse_target_state())
+
+    def _on_update_now_clicked(self) -> None:
+        self._update_banner_timer.stop()
+        self.collapse()
+        self.update_now_requested.emit()
+
+    def _on_update_banner_timeout(self) -> None:
+        if self._state == NotchState.UPDATE_BANNER and not self._cursor_inside:
             self.set_state(self._collapse_target_state())
 
     def _toggle_pin(self) -> None:

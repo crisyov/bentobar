@@ -17,7 +17,7 @@ from PySide6.QtGui import (
     QPen,
     QPixmap,
 )
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 
 class MarqueeLabel(QWidget):
@@ -1146,3 +1146,126 @@ class UnreadNotifPill(QWidget):
             event.accept()
             return
         super().mousePressEvent(event)
+
+
+class _UpdateDownloadBadge(QWidget):
+    """Deep Apple-blue circular download icon badge for the in-notch update banner."""
+
+    def __init__(self, size: int = 36, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setFixedSize(size, size)
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        s = float(self.width())
+        rect = QRectF(0.75, 0.75, s - 1.5, s - 1.5)
+        painter.setPen(QPen(QColor(98, 186, 255, 56), 1.0))
+        painter.setBrush(QColor("#0D2F59"))
+        painter.drawEllipse(rect)
+
+        cx = s / 2.0
+        cy = s / 2.0
+        pen = QPen(QColor("#5CC2FF"), 1.9)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+
+        # Downward arrow
+        painter.drawLine(QPointF(cx, cy - 6.8), QPointF(cx, cy + 2.8))
+        painter.drawLine(QPointF(cx - 4.0, cy - 1.0), QPointF(cx, cy + 3.0))
+        painter.drawLine(QPointF(cx + 4.0, cy - 1.0), QPointF(cx, cy + 3.0))
+        # Tray baseline
+        painter.drawLine(QPointF(cx - 5.4, cy + 6.4), QPointF(cx + 5.4, cy + 6.4))
+
+
+class UpdateBannerWidget(QWidget):
+    """Compact NUSA/Apple-style in-notch update banner with Later and Update pills."""
+
+    later_clicked = Signal()
+    update_clicked = Signal()
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(4, 8, 4, 4)
+        row.setSpacing(12)
+
+        badge = _UpdateDownloadBadge(size=36, parent=self)
+        row.addWidget(badge, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        text_col = QVBoxLayout()
+        text_col.setContentsMargins(0, 0, 0, 0)
+        text_col.setSpacing(1)
+
+        title = QLabel("Actualización disponible", self)
+        title.setStyleSheet(
+            "color: #FFFFFF; font-family: 'Segoe UI'; font-size: 13.5px; font-weight: 700;"
+        )
+
+        self._subtitle = QLabel("BentoBar está lista", self)
+        self._subtitle.setStyleSheet(
+            "color: #8E8E9E; font-family: 'Segoe UI'; font-size: 11.5px; font-weight: 400;"
+        )
+
+        text_col.addWidget(title)
+        text_col.addWidget(self._subtitle)
+        row.addLayout(text_col, 1)
+
+        btns = QHBoxLayout()
+        btns.setContentsMargins(0, 0, 0, 0)
+        btns.setSpacing(8)
+
+        later_btn = QPushButton("Más tarde", self)
+        later_btn.setFixedHeight(34)
+        later_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        later_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        later_btn.setStyleSheet(
+            """
+            QPushButton {
+                background-color: #23242A;
+                color: #FFFFFF;
+                border: none;
+                border-radius: 17px;
+                padding: 0 15px;
+                font-family: 'Segoe UI';
+                font-size: 12px;
+                font-weight: 600;
+            }
+            QPushButton:hover { background-color: #2F3139; }
+            """
+        )
+        later_btn.clicked.connect(self.later_clicked.emit)
+
+        update_btn = QPushButton("Actualizar", self)
+        update_btn.setFixedHeight(34)
+        update_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        update_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        update_btn.setStyleSheet(
+            """
+            QPushButton {
+                background-color: #103766;
+                color: #6BC6FF;
+                border: none;
+                border-radius: 17px;
+                padding: 0 16px;
+                font-family: 'Segoe UI';
+                font-size: 12px;
+                font-weight: 700;
+            }
+            QPushButton:hover { background-color: #184B8A; }
+            """
+        )
+        update_btn.clicked.connect(self.update_clicked.emit)
+
+        btns.addWidget(later_btn)
+        btns.addWidget(update_btn)
+        row.addLayout(btns)
+
+    def setVersion(self, version: str) -> None:
+        clean = (version or "").strip().lstrip("vV")
+        if clean:
+            self._subtitle.setText(f"BentoBar v{clean} está lista")
+        else:
+            self._subtitle.setText("Nueva versión lista")

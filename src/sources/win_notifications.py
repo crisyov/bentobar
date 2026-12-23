@@ -578,7 +578,11 @@ class WindowsNotificationMonitor(QObject):
             self._items.clear()
         self.notifications_updated.emit([], 0)
 
-    def inject_external_notification(self, item: NotificationItem) -> None:
+    def inject_external_notification(
+        self,
+        item: NotificationItem,
+        emit_toast: bool = True,
+    ) -> None:
         """Insert a UIA-captured notification (e.g. Microsoft Teams) into history & emit signals."""
         with self._lock:
             # Assign unique negative ID if not already assigned
@@ -595,7 +599,8 @@ class WindowsNotificationMonitor(QObject):
             items_copy = list(self._items)
             unread = sum(1 for it in items_copy if not it.is_read)
 
-        self.notification_arrived.emit(item)
+        if emit_toast:
+            self.notification_arrived.emit(item)
         self.notifications_updated.emit(items_copy, unread)
 
     def _on_teams_popup_captured(self, title: str, body: str) -> None:
