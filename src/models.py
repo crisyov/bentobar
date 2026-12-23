@@ -72,6 +72,10 @@ class TrackInfo:
     can_control: bool = False
     can_like: bool = False
     is_liked: bool = False
+    can_seek: bool = False
+    can_shuffle: bool = False
+    can_repeat: bool = False
+    has_queue: bool = False
     track_key: str = ""
 
     def identity_key(self) -> str:
@@ -79,6 +83,16 @@ class TrackInfo:
         if self.track_key:
             return self.track_key
         return f"{self.artist.strip().lower()}::{self.title.strip().lower()}"
+
+
+@dataclass(slots=True)
+class QueueTrackItem:
+    """Single item in the connected phone's Up Next media queue."""
+
+    queue_id: int
+    title: str
+    artist: str = ""
+    is_active: bool = False
 
 
 @dataclass(slots=True)

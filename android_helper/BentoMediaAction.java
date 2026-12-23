@@ -1,4 +1,5 @@
 import android.content.ComponentName;
+import android.media.MediaDescription;
 import android.media.MediaMetadata;
 import android.media.Rating;
 import android.media.session.MediaSession;
@@ -13,7 +14,7 @@ import java.util.Locale;
 
 /**
  * Lightweight Android shell helper executed via app_process over ADB.
- * Inspects active media sessions and toggles Like / Save (Spotify, YouTube Music, etc.)
+ * Controls active media sessions (Like, Seek, Shuffle, Repeat, Transport, Queue)
  * using android.permission.MEDIA_CONTENT_CONTROL held by com.android.shell.
  */
 public final class BentoMediaAction {
@@ -38,6 +39,14 @@ public final class BentoMediaAction {
         "thumbs up", "me gusta", "guardar en", "like"
     };
 
+    private static final String[] SHUFFLE_KEYWORDS = new String[] {
+        "shuffle", "aleatorio", "toggle_shuffle"
+    };
+
+    private static final String[] REPEAT_KEYWORDS = new String[] {
+        "repeat", "repetir", "toggle_repeat"
+    };
+
     private static final class LikeMatch {
         final PlaybackState.CustomAction action;
         final boolean currentlyLiked;
@@ -50,7 +59,7 @@ public final class BentoMediaAction {
 
     public static void main(String[] args) {
         String command = (args != null && args.length > 0) ? args[0].trim() : "inspect";
-        String targetPkg = (args != null && args.length > 1) ? args[1].trim().toLowerCase(Locale.ROOT) : "";
+        String arg1 = (args != null && args.length > 1) ? args[1].trim() : "";
 
         try {
             if (Looper.getMainLooper() == null) {
@@ -73,6 +82,10 @@ public final class BentoMediaAction {
                 System.exit(1);
                 return;
             }
+
+            String targetPkg = "inspect".equalsIgnoreCase(command)
+                ? arg1.toLowerCase(Locale.ROOT)
+                : "";
 
             Object bestCtrl = null;
             String bestPkg = "";
@@ -124,7 +137,7 @@ public final class BentoMediaAction {
             boolean canRate = (ratingType == Rating.RATING_HEART || ratingType == Rating.RATING_THUMB_UP_DOWN);
 
             if ("inspect".equalsIgnoreCase(command)) {
-                printInspect(bestPkg, bestState, ratingType, meta, match, canRate);
+                printInspect(bestCtrl, bestPkg, bestState, ratingType, meta, match, canRate);
                 return;
             }
 
@@ -177,6 +190,145 @@ public final class BentoMediaAction {
                 return;
             }
 
+            if ("seek".equalsIgnoreCase(command)) {
+                long posMs = 0L;
+                try {
+                    posMs = Math.max(0L, Long.parseLong(arg1));
+                } catch (Throwable t) {
+                    System.out.println("ERR invalid_seek_pos");
+                    System.exit(1);
+                    return;
+                }
+                if (invokeLongAction(bestCtrl, "seekTo", posMs)) {
+                    System.out.println("OK pkg=" + bestPkg + " method=seek pos_ms=" + posMs);
+                    return;
+                }
+                System.out.println("ERR seek_failed pkg=" + bestPkg);
+                System.exit(1);
+                return;
+            }
+
+            if ("toggle_shuffle".equalsIgnoreCase(command)) {
+                PlaybackState.CustomAction shuffleAct = findCustomActionByKeywords(bestState, SHUFFLE_KEYWORDS);
+                if (shuffleAct != null) {
+                    Bundle extras = shuffleAct.getExtras();
+                    if (extras == null) {
+                        extras = new Bundle();
+                    }
+                    if (sendCustomAction(bestCtrl, shuffleAct.getAction(), extras)) {
+                        System.out.println("OK pkg=" + bestPkg + " method=shuffle action=" + shuffleAct.getAction());
+                        return;
+                    }
+                }
+                int curMode = safeInt(invokeNoArg(bestCtrl, "getShuffleMode"), 0);
+                int nextMode = (curMode == 0) ? 1 : 0;
+                if (invokeIntAction(bestCtrl, "setShuffleMode", nextMode)) {
+                    System.out.println("OK pkg=" + bestPkg + " method=shuffle mode=" + nextMode);
+                    return;
+                }
+                System.out.println("ERR shuffle_failed pkg=" + bestPkg);
+                System.exit(1);
+                return;
+            }
+
+            if ("toggle_repeat".equalsIgnoreCase(command)) {
+                PlaybackState.CustomAction repeatAct = findCustomActionByKeywords(bestState, REPEAT_KEYWORDS);
+                if (repeatAct != null) {
+                    Bundle extras = repeatAct.getExtras();
+                    if (extras == null) {
+                        extras = new Bundle();
+                    }
+                    if (sendCustomAction(bestCtrl, repeatAct.getAction(), extras)) {
+                        System.out.println("OK pkg=" + bestPkg + " method=repeat action=" + repeatAct.getAction());
+                        return;
+                    }
+                }
+                int curMode = safeInt(invokeNoArg(bestCtrl, "getRepeatMode"), 0);
+                int nextMode = (curMode == 0) ? 2 : ((curMode == 2) ? 1 : 0);
+                if (invokeIntAction(bestCtrl, "setRepeatMode", nextMode)) {
+                    System.out.println("OK pkg=" + bestPkg + " method=repeat mode=" + nextMode);
+                    return;
+                }
+                System.out.println("ERR repeat_failed pkg=" + bestPkg);
+                System.exit(1);
+                return;
+            }
+
+            if ("transport".equalsIgnoreCase(command)) {
+                String tAct = arg1.toLowerCase(Locale.ROOT);
+                String methodName = "";
+                if ("play".equals(tAct)) methodName = "play";
+                else if ("pause".equals(tAct)) methodName = "pause";
+                else if ("next".equals(tAct)) methodName = "next";
+                else if ("previous".equals(tAct) || "prev".equals(tAct)) methodName = "previous";
+                else {
+                    System.out.println("ERR unknown_transport action=" + tAct);
+                    System.exit(1);
+                    return;
+                }
+                if (invokeTransport(bestCtrl, methodName)) {
+                    System.out.println("OK pkg=" + bestPkg + " method=transport action=" + methodName);
+                    return;
+                }
+                System.out.println("ERR transport_failed pkg=" + bestPkg + " action=" + methodName);
+                System.exit(1);
+                return;
+            }
+
+            if ("queue".equalsIgnoreCase(command)) {
+                List<?> queue = getQueueList(bestCtrl);
+                if (queue == null || queue.isEmpty()) {
+                    System.out.println("QUEUE_EMPTY");
+                    return;
+                }
+                long activeId = (bestState != null) ? bestState.getActiveQueueItemId() : -1L;
+                int startIdx = 0;
+                if (activeId >= 0L) {
+                    for (int i = 0; i < queue.size(); i++) {
+                        Object obj = queue.get(i);
+                        if (obj instanceof MediaSession.QueueItem) {
+                            if (((MediaSession.QueueItem) obj).getQueueId() == activeId) {
+                                startIdx = i;
+                                break;
+                            }
+                        }
+                    }
+                }
+                int limit = Math.min(queue.size(), startIdx + 20);
+                for (int i = startIdx; i < limit; i++) {
+                    Object obj = queue.get(i);
+                    if (!(obj instanceof MediaSession.QueueItem)) {
+                        continue;
+                    }
+                    MediaSession.QueueItem qi = (MediaSession.QueueItem) obj;
+                    long qid = qi.getQueueId();
+                    int isAct = (qid == activeId) ? 1 : 0;
+                    MediaDescription desc = qi.getDescription();
+                    String title = sanitize(desc != null ? safeString(desc.getTitle()) : "");
+                    String sub = sanitize(desc != null ? safeString(desc.getSubtitle()) : "");
+                    System.out.println("QITEM\t" + qid + "\t" + isAct + "\t" + title + "\t" + sub);
+                }
+                return;
+            }
+
+            if ("play_queue_item".equalsIgnoreCase(command)) {
+                long qid = -1L;
+                try {
+                    qid = Long.parseLong(arg1);
+                } catch (Throwable t) {
+                    System.out.println("ERR invalid_queue_id");
+                    System.exit(1);
+                    return;
+                }
+                if (invokeLongAction(bestCtrl, "skipToQueueItem", qid)) {
+                    System.out.println("OK pkg=" + bestPkg + " method=queue_item id=" + qid);
+                    return;
+                }
+                System.out.println("ERR skip_to_queue_item_failed pkg=" + bestPkg);
+                System.exit(1);
+                return;
+            }
+
             System.out.println("ERR unknown_command cmd=" + command);
             System.exit(1);
         } catch (Throwable t) {
@@ -187,6 +339,7 @@ public final class BentoMediaAction {
     }
 
     private static void printInspect(
+        Object ctrl,
         String pkg,
         PlaybackState state,
         int ratingType,
@@ -195,11 +348,18 @@ public final class BentoMediaAction {
         boolean canRate
     ) {
         int st = (state != null) ? state.getState() : 0;
+        long mask = (state != null) ? state.getActions() : 0L;
+        long activeQid = (state != null) ? state.getActiveQueueItemId() : -1L;
+        List<?> queue = getQueueList(ctrl);
+        int qSize = (queue != null) ? queue.size() : 0;
         boolean canLike = (match != null) || canRate;
         boolean liked = (match != null) ? match.currentlyLiked : (canRate && isMetadataLiked(meta, ratingType));
         System.out.println("PKG=" + pkg);
         System.out.println("STATE=" + st);
         System.out.println("RATING_TYPE=" + ratingType);
+        System.out.println("ACTIONS_MASK=" + mask);
+        System.out.println("QUEUE_SIZE=" + qSize);
+        System.out.println("ACTIVE_QUEUE_ID=" + activeQid);
         System.out.println("CAN_LIKE=" + canLike);
         System.out.println("LIKED=" + liked);
         if (meta != null) {
@@ -214,6 +374,20 @@ public final class BentoMediaAction {
         if (match != null) {
             System.out.println("MATCHED_ACTION=" + match.action.getAction() + " CURRENTLY_LIKED=" + match.currentlyLiked);
         }
+    }
+
+    private static PlaybackState.CustomAction findCustomActionByKeywords(PlaybackState state, String[] keywords) {
+        if (state == null || state.getCustomActions() == null) {
+            return null;
+        }
+        for (PlaybackState.CustomAction ca : state.getCustomActions()) {
+            if (ca == null) continue;
+            String combined = (safeString(ca.getAction()) + " " + safeString(ca.getName())).toLowerCase(Locale.ROOT);
+            if (containsAny(combined, keywords)) {
+                return ca;
+            }
+        }
+        return null;
     }
 
     private static LikeMatch findLikeCustomAction(PlaybackState state) {
@@ -317,6 +491,25 @@ public final class BentoMediaAction {
         }
     }
 
+    private static List<?> getQueueList(Object ctrl) {
+        Object res = invokeNoArg(ctrl, "getQueue");
+        if (res == null) {
+            return null;
+        }
+        if (res instanceof List) {
+            return (List<?>) res;
+        }
+        try {
+            Method getList = res.getClass().getMethod("getList");
+            Object listObj = getList.invoke(res);
+            if (listObj instanceof List) {
+                return (List<?>) listObj;
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
     private static PlaybackState safePlaybackState(Object ctrl) {
         Object res = invokeNoArg(ctrl, "getPlaybackState");
         return (res instanceof PlaybackState) ? (PlaybackState) res : null;
@@ -334,6 +527,72 @@ public final class BentoMediaAction {
         } catch (Throwable ignored) {
             return null;
         }
+    }
+
+    private static boolean invokeLongAction(Object ctrl, String methodName, long value) {
+        for (Method m : ctrl.getClass().getMethods()) {
+            if (!methodName.equals(m.getName())) {
+                continue;
+            }
+            Class<?>[] p = m.getParameterTypes();
+            try {
+                if (p.length == 2 && p[0] == String.class && p[1] == long.class) {
+                    m.invoke(ctrl, SHELL_PKG, value);
+                    return true;
+                }
+                if (p.length == 1 && p[0] == long.class) {
+                    m.invoke(ctrl, value);
+                    return true;
+                }
+            } catch (Throwable t) {
+                t.printStackTrace(System.err);
+            }
+        }
+        return false;
+    }
+
+    private static boolean invokeIntAction(Object ctrl, String methodName, int value) {
+        for (Method m : ctrl.getClass().getMethods()) {
+            if (!methodName.equals(m.getName())) {
+                continue;
+            }
+            Class<?>[] p = m.getParameterTypes();
+            try {
+                if (p.length == 2 && p[0] == String.class && p[1] == int.class) {
+                    m.invoke(ctrl, SHELL_PKG, value);
+                    return true;
+                }
+                if (p.length == 1 && p[0] == int.class) {
+                    m.invoke(ctrl, value);
+                    return true;
+                }
+            } catch (Throwable t) {
+                t.printStackTrace(System.err);
+            }
+        }
+        return false;
+    }
+
+    private static boolean invokeTransport(Object ctrl, String methodName) {
+        for (Method m : ctrl.getClass().getMethods()) {
+            if (!methodName.equals(m.getName())) {
+                continue;
+            }
+            Class<?>[] p = m.getParameterTypes();
+            try {
+                if (p.length == 1 && p[0] == String.class) {
+                    m.invoke(ctrl, SHELL_PKG);
+                    return true;
+                }
+                if (p.length == 0) {
+                    m.invoke(ctrl);
+                    return true;
+                }
+            } catch (Throwable t) {
+                t.printStackTrace(System.err);
+            }
+        }
+        return false;
     }
 
     private static boolean sendCustomAction(Object ctrl, String action, Bundle extras) {
@@ -382,6 +641,11 @@ public final class BentoMediaAction {
             }
         }
         return false;
+    }
+
+    private static String sanitize(String s) {
+        if (s == null) return "";
+        return s.replace('\t', ' ').replace('\r', ' ').replace('\n', ' ').trim();
     }
 
     private static String safeString(Object val) {

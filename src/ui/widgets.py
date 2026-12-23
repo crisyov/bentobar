@@ -158,10 +158,14 @@ class RoundedCoverLabel(QWidget):
             sx = (self._scaled.width() / self._scaled.devicePixelRatioF() - self.width()) / 2.0
             sy = (self._scaled.height() / self._scaled.devicePixelRatioF() - self.height()) / 2.0
             painter.drawPixmap(QPointF(-sx, -sy), self._scaled)
+            painter.setClipping(False)
+            painter.setPen(QPen(QColor(255, 255, 255, 28), 1.0))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), self._radius, self._radius)
             return
 
-        # Dark placeholder matching NUSA screenshot
-        painter.fillPath(clip, QColor("#212126"))
+        # Dark placeholder matching refined dark glass card
+        painter.fillPath(clip, QColor("#1E1E26"))
 
         # Crisp vector eighth-note pair
         w = self.width()
@@ -386,43 +390,119 @@ class MusicVisualizerWidget(QWidget):
 
 
 class NotchProgressBar(QWidget):
-    """Minimal rounded track progress bar matching NUSA."""
+    """Minimal interactive Apple-style scrubber progress bar."""
+
+    seek_requested = Signal(float)
+    scrub_preview = Signal(float)
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self._progress = 0.0
-        self.setFixedHeight(10)
+        self._seekable = False
+        self._hovered = False
+        self._dragging = False
+        self.setFixedHeight(16)
+        self.setMouseTracking(True)
+
+    def setSeekable(self, seekable: bool) -> None:
+        self._seekable = bool(seekable)
+        self.setCursor(
+            Qt.CursorShape.PointingHandCursor if self._seekable else Qt.CursorShape.ArrowCursor
+        )
+        self.update()
 
     def setProgress(self, ratio: float) -> None:
+        if self._dragging:
+            return
         clamped = max(0.0, min(1.0, float(ratio)))
         if abs(clamped - self._progress) > 0.001:
             self._progress = clamped
             self.update()
+
+    def _ratio_from_x(self, x: float) -> float:
+        pad = 4.0
+        span = max(1.0, float(self.width()) - 2.0 * pad)
+        return max(0.0, min(1.0, (x - pad) / span))
+
+    def enterEvent(self, event) -> None:
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self._seekable:
+            self._dragging = True
+            self._progress = self._ratio_from_x(event.position().x())
+            self.scrub_preview.emit(self._progress)
+            self.update()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._dragging and self._seekable:
+            self._progress = self._ratio_from_x(event.position().x())
+            self.scrub_preview.emit(self._progress)
+            self.update()
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self._dragging:
+            self._dragging = False
+            self._progress = self._ratio_from_x(event.position().x())
+            self.seek_requested.emit(self._progress)
+            self.update()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
 
-        bar_h = 4.0
+        active_scrubber = self._seekable and (self._hovered or self._dragging)
+        bar_h = 6.0 if active_scrubber else 4.0
+        pad = 4.0
+        track_w = max(8.0, float(self.width()) - 2.0 * pad)
         y = (self.height() - bar_h) / 2.0
-        track_rect = QRectF(0, y, self.width(), bar_h)
-        painter.setBrush(QColor("#2A2A30"))
-        painter.drawRoundedRect(track_rect, 2.0, 2.0)
+        track_rect = QRectF(pad, y, track_w, bar_h)
+        painter.setBrush(QColor(255, 255, 255, 34))
+        painter.drawRoundedRect(track_rect, bar_h * 0.5, bar_h * 0.5)
 
         if self._progress > 0.0:
-            fill_w = max(4.0, self.width() * self._progress)
-            fill_rect = QRectF(0, y, min(self.width(), fill_w), bar_h)
-            painter.setBrush(QColor("#ECECF1"))
-            painter.drawRoundedRect(fill_rect, 2.0, 2.0)
+            fill_w = max(bar_h, track_w * self._progress)
+            fill_rect = QRectF(pad, y, min(track_w, fill_w), bar_h)
+            painter.setBrush(QColor("#FFFFFF") if active_scrubber else QColor("#ECECF2"))
+            painter.drawRoundedRect(fill_rect, bar_h * 0.5, bar_h * 0.5)
+
+        if active_scrubber:
+            tx = pad + track_w * self._progress
+            ty = self.height() / 2.0
+            painter.setBrush(QColor("#FFFFFF"))
+            painter.drawEllipse(QPointF(tx, ty), 5.5, 5.5)
 
 
 class NusaIconButton(QPushButton):
     """Vector-painted icon button for crisp rendering on any Windows DPI."""
 
-    def __init__(self, icon_name: str, size: int = 28, parent: Optional[QWidget] = None) -> None:
+    def __init__(
+        self,
+        icon_name: str,
+        size: int = 28,
+        parent: Optional[QWidget] = None,
+        hero_circle: bool = False,
+    ) -> None:
         super().__init__(parent)
         self._icon_name = icon_name
+        self._hero_circle = bool(hero_circle)
         self._active = False
         self._enabled_visual = True
         self._hovered = False
@@ -469,7 +549,13 @@ class NusaIconButton(QPushButton):
         w = float(self.width())
         h = float(self.height())
 
-        if self._hovered and self._enabled_visual:
+        if self._hero_circle:
+            painter.setPen(QPen(QColor(255, 255, 255, 36 if self._hovered else 22), 1.0))
+            painter.setBrush(
+                QColor(255, 255, 255, 58 if self._hovered else 38)
+            )
+            painter.drawEllipse(QRectF(1.0, 1.0, w - 2.0, h - 2.0))
+        elif self._hovered and self._enabled_visual:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(255, 255, 255, 26))
             painter.drawRoundedRect(QRectF(1, 1, w - 2, h - 2), 8, 8)
@@ -480,6 +566,8 @@ class NusaIconButton(QPushButton):
 
         if self._active:
             fg = QColor("#5CE1A6")
+        elif self._hero_circle:
+            fg = QColor("#FFFFFF")
         elif self._enabled_visual:
             fg = QColor("#F2F2F7") if self._hovered else QColor("#B4B4BE")
         else:
@@ -708,6 +796,143 @@ class NusaIconButton(QPushButton):
                 painter.setPen(pen)
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawPath(heart)
+
+        elif name == "shuffle":
+            pen = QPen(fg, 1.5)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            p1 = QPainterPath()
+            p1.moveTo(cx - 6.2, cy - 3.6)
+            p1.lineTo(cx - 2.6, cy - 3.6)
+            p1.lineTo(cx + 2.4, cy + 3.6)
+            p1.lineTo(cx + 6.0, cy + 3.6)
+            painter.drawPath(p1)
+            p2 = QPainterPath()
+            p2.moveTo(cx - 6.2, cy + 3.6)
+            p2.lineTo(cx - 2.6, cy + 3.6)
+            p2.lineTo(cx + 2.4, cy - 3.6)
+            p2.lineTo(cx + 6.0, cy - 3.6)
+            painter.drawPath(p2)
+            painter.drawLine(QPointF(cx + 4.3, cy - 5.3), QPointF(cx + 6.2, cy - 3.6))
+            painter.drawLine(QPointF(cx + 4.3, cy - 1.9), QPointF(cx + 6.2, cy - 3.6))
+            painter.drawLine(QPointF(cx + 4.3, cy + 1.9), QPointF(cx + 6.2, cy + 3.6))
+            painter.drawLine(QPointF(cx + 4.3, cy + 5.3), QPointF(cx + 6.2, cy + 3.6))
+
+        elif name == "repeat":
+            pen = QPen(fg, 1.5)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            loop = QPainterPath()
+            loop.moveTo(cx - 3.8, cy - 3.6)
+            loop.lineTo(cx + 3.8, cy - 3.6)
+            loop.quadTo(cx + 6.2, cy - 3.6, cx + 6.2, cy - 1.2)
+            loop.lineTo(cx + 6.2, cy + 1.2)
+            loop.quadTo(cx + 6.2, cy + 3.6, cx + 3.8, cy + 3.6)
+            loop.lineTo(cx - 3.8, cy + 3.6)
+            loop.quadTo(cx - 6.2, cy + 3.6, cx - 6.2, cy + 1.2)
+            loop.lineTo(cx - 6.2, cy - 1.2)
+            loop.quadTo(cx - 6.2, cy - 3.6, cx - 3.8, cy - 3.6)
+            painter.drawPath(loop)
+            painter.drawLine(QPointF(cx + 1.8, cy - 5.3), QPointF(cx + 3.8, cy - 3.6))
+            painter.drawLine(QPointF(cx + 1.8, cy - 1.9), QPointF(cx + 3.8, cy - 3.6))
+            painter.drawLine(QPointF(cx - 1.8, cy + 1.9), QPointF(cx - 3.8, cy + 3.6))
+            painter.drawLine(QPointF(cx - 1.8, cy + 5.3), QPointF(cx - 3.8, cy + 3.6))
+
+        elif name in ("back10", "fwd10"):
+            is_fwd = name == "fwd10"
+            pen = QPen(fg, 1.45)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            arc_path = QPainterPath()
+            r = QRectF(cx - 6.4, cy - 6.4, 12.8, 12.8)
+            if is_fwd:
+                arc_path.arcMoveTo(r, 115.0)
+                arc_path.arcTo(r, 115.0, -305.0)
+                painter.drawPath(arc_path)
+                painter.drawLine(QPointF(cx + 2.8, cy - 7.8), QPointF(cx + 4.8, cy - 5.2))
+                painter.drawLine(QPointF(cx + 1.8, cy - 3.9), QPointF(cx + 4.8, cy - 5.2))
+            else:
+                arc_path.arcMoveTo(r, 65.0)
+                arc_path.arcTo(r, 65.0, 305.0)
+                painter.drawPath(arc_path)
+                painter.drawLine(QPointF(cx - 2.8, cy - 7.8), QPointF(cx - 4.8, cy - 5.2))
+                painter.drawLine(QPointF(cx - 1.8, cy - 3.9), QPointF(cx - 4.8, cy - 5.2))
+            f = QFont("Segoe UI", 6, QFont.Weight.Bold)
+            painter.setFont(f)
+            painter.setPen(fg)
+            painter.drawText(QRectF(cx - 7, cy - 5, 14, 12), Qt.AlignmentFlag.AlignCenter, "10")
+
+        elif name == "queue":
+            pen = QPen(fg, 1.55)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            painter.setPen(pen)
+            painter.drawLine(QPointF(cx - 6.0, cy - 4.2), QPointF(cx + 6.0, cy - 4.2))
+            painter.drawLine(QPointF(cx - 6.0, cy), QPointF(cx + 6.0, cy))
+            painter.drawLine(QPointF(cx - 6.0, cy + 4.2), QPointF(cx + 2.8, cy + 4.2))
+
+
+class DockTabButton(QPushButton):
+    """Calm Apple-style segmented dock pill button with optional status dot."""
+
+    def __init__(self, label: str, parent: Optional[QWidget] = None) -> None:
+        super().__init__(label, parent)
+        self._active = False
+        self._hovered = False
+        self._dot_color: Optional[QColor] = None
+        self.setFixedHeight(28)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setFlat(True)
+
+    def setActive(self, active: bool) -> None:
+        if bool(active) != self._active:
+            self._active = bool(active)
+            self.update()
+
+    def setDotColor(self, hex_color: Optional[str]) -> None:
+        c = QColor(hex_color) if hex_color else None
+        self._dot_color = c if (c and c.isValid()) else None
+        self.update()
+
+    def enterEvent(self, event) -> None:
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(1.0, 1.0, self.width() - 2.0, self.height() - 2.0)
+
+        if self._active:
+            painter.setPen(QPen(QColor(255, 255, 255, 28), 0.9))
+            painter.setBrush(QColor(255, 255, 255, 36))
+            painter.drawRoundedRect(rect, 9.0, 9.0)
+        elif self._hovered:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(255, 255, 255, 20))
+            painter.drawRoundedRect(rect, 9.0, 9.0)
+
+        f = QFont("Segoe UI", 9, QFont.Weight.DemiBold if self._active else QFont.Weight.Medium)
+        painter.setFont(f)
+        painter.setPen(QColor("#FFFFFF") if (self._active or self._hovered) else QColor("#A6A6B6"))
+        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, self.text())
+
+        if self._dot_color is not None:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(self._dot_color)
+            painter.drawEllipse(QPointF(self.width() - 10.0, self.height() / 2.0), 2.8, 2.8)
 
 
 class AppIconBadge(QWidget):

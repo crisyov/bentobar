@@ -180,6 +180,7 @@ def main() -> int:
     controller.spectrum_updated.connect(notch.update_spectrum)
     controller.status_changed.connect(notch.set_status_hint)
     controller.phone_connected.connect(notch.on_phone_connected)
+    controller.queue_updated.connect(notch.set_queue_items)
 
     # Wire Windows notification monitor -> notch
     notif_monitor.notification_arrived.connect(notch.show_notification_toast)
@@ -193,6 +194,12 @@ def main() -> int:
     notch.detect_requested.connect(controller.trigger_detect_now)
     notch.playback_command.connect(controller.send_playback_command)
     notch.like_toggled.connect(controller.toggle_like)
+    notch.seek_requested.connect(controller.seek_to)
+    notch.seek_relative_requested.connect(controller.seek_relative)
+    notch.shuffle_toggled.connect(controller.toggle_shuffle)
+    notch.repeat_toggled.connect(controller.toggle_repeat)
+    notch.queue_refresh_requested.connect(controller.refresh_queue)
+    notch.queue_item_selected.connect(controller.play_queue_item)
 
     def on_pin_changed(pinned: bool) -> None:
         cfg.pinned = pinned

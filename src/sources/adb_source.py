@@ -11,7 +11,7 @@ import sys
 import time
 from typing import Optional
 
-from src.models import MediaSourceType, PlaybackState, TrackInfo
+from src.models import MediaSourceType, PlaybackState, QueueTrackItem, TrackInfo
 
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -29,6 +29,8 @@ _ACTIVE_RE = re.compile(r"\bactive=(true|false)\b", re.IGNORECASE)
 _CUSTOM_ACTIONS_RE = re.compile(r"custom actions=\[([^\]]*)\]", re.IGNORECASE)
 _ACTION_NAME_RE = re.compile(r"Action:mName='([^,']+)")
 _RATING_TYPE_RE = re.compile(r"\brating type=(\d+)\b", re.IGNORECASE)
+_ACTIONS_MASK_RE = re.compile(r"\bactions=(\d+)\b")
+_QUEUE_SIZE_RE = re.compile(r"queueTitle=[^\n]*?\bsize=(\d+)", re.IGNORECASE)
 _SPLIT_MARKER = "__NUSA_SPLIT__"
 _REMOTE_MEDIA_DEX = "/data/local/tmp/bentobar-media.dex"
 _LIKED_OK_RE = re.compile(r"new_liked=(true|false)", re.IGNORECASE)
@@ -369,6 +371,31 @@ class AdbSource:
 
             pb_state = PlaybackState.PLAYING if state_num == 3 else PlaybackState.PAUSED
             can_like, is_liked = _parse_like_state(block)
+            block_low = block.lower()
+            is_streaming_app = (
+                "package=com.spotify.music" in block_low
+                or "package=com.google.android.apps.youtube.music" in block_low
+            )
+            mask_m = _ACTIONS_MASK_RE.search(block)
+            actions_mask = int(mask_m.group(1)) if mask_m else 0
+            q_m = _QUEUE_SIZE_RE.search(block)
+            queue_size = int(q_m.group(1)) if q_m else 0
+            ca_m = _CUSTOM_ACTIONS_RE.search(block)
+            ca_low = ca_m.group(1).lower() if ca_m else ""
+
+            can_seek = bool(actions_mask & 256) or is_streaming_app
+            can_shuffle = (
+                bool(actions_mask & 2097152)
+                or ("shuffle" in ca_low or "aleatorio" in ca_low)
+                or is_streaming_app
+            )
+            can_repeat = (
+                bool(actions_mask & 262144)
+                or ("repeat" in ca_low or "repetir" in ca_low)
+                or is_streaming_app
+            )
+            has_queue = (queue_size > 0) or bool(actions_mask & 4096)
+
             track = TrackInfo(
                 title=title,
                 artist=artist if artist.lower() != "null" else "",
@@ -381,6 +408,10 @@ class AdbSource:
                 can_control=True,
                 can_like=can_like,
                 is_liked=is_liked,
+                can_seek=can_seek,
+                can_shuffle=can_shuffle,
+                can_repeat=can_repeat,
+                has_queue=has_queue,
             )
 
             score = (1 if pb_state == PlaybackState.PLAYING else 0, 1 if is_active else 0)
@@ -405,7 +436,24 @@ class AdbSource:
         if not keycode:
             return False
         res = self._run(["-s", serial, "shell", "input", "keyevent", keycode], timeout=2.0)
-        return res is not None
+        if res is not None:
+            return True
+        if action in ("next", "prev"):
+            t_act = "next" if action == "next" else "previous"
+            ok, _out = self._run_media_helper(serial, ["transport", t_act], timeout=4.0)
+            return ok
+        return False
+
+    def _run_media_helper(
+        self,
+        serial: str,
+        cmd_args: list[str],
+        timeout: float = 4.5,
+    ) -> tuple[bool, str]:
+        if not self._ensure_media_helper_pushed(serial):
+            return False, "No se pudo copiar bentobar-media.dex al celular."
+        cmd = f"CLASSPATH={_REMOTE_MEDIA_DEX} app_process / BentoMediaAction " + " ".join(cmd_args)
+        return self._run_with_status(["-s", serial, "shell", cmd], timeout=timeout)
 
     def _ensure_media_helper_pushed(self, serial: str) -> bool:
         """Ensure assets/bentobar-media.dex is present on the connected device."""
@@ -443,20 +491,75 @@ class AdbSource:
         serial = self.has_connected_device()
         if not serial:
             return False, None, "No hay celular conectado por ADB."
-        if not self._ensure_media_helper_pushed(serial):
-            return False, None, "No se pudo copiar bentobar-media.dex al celular."
-
-        ok, out = self._run_with_status(
-            [
-                "-s",
-                serial,
-                "shell",
-                f"CLASSPATH={_REMOTE_MEDIA_DEX} app_process / BentoMediaAction toggle_like",
-            ],
-            timeout=4.5,
-        )
+        ok, out = self._run_media_helper(serial, ["toggle_like"], timeout=4.5)
         if ok and out.startswith("OK "):
             m = _LIKED_OK_RE.search(out)
             new_liked = (m.group(1).lower() == "true") if m else None
             return True, new_liked, out
         return False, None, out or "No se pudo cambiar el estado de Me gusta."
+
+    def seek_to(self, position_sec: float) -> bool:
+        """Seek active Android media session to `position_sec` seconds."""
+        serial = self.has_connected_device()
+        if not serial:
+            return False
+        pos_ms = max(0, int(round(position_sec * 1000.0)))
+        ok, out = self._run_media_helper(serial, ["seek", str(pos_ms)], timeout=4.0)
+        return ok and out.startswith("OK ")
+
+    def toggle_shuffle(self) -> bool:
+        """Toggle shuffle mode on the active Android media session."""
+        serial = self.has_connected_device()
+        if not serial:
+            return False
+        ok, out = self._run_media_helper(serial, ["toggle_shuffle"], timeout=4.0)
+        return ok and out.startswith("OK ")
+
+    def toggle_repeat(self) -> bool:
+        """Cycle repeat mode on the active Android media session."""
+        serial = self.has_connected_device()
+        if not serial:
+            return False
+        ok, out = self._run_media_helper(serial, ["toggle_repeat"], timeout=4.0)
+        return ok and out.startswith("OK ")
+
+    def get_queue(self) -> list[QueueTrackItem]:
+        """Fetch upcoming media queue items from the active Android session."""
+        serial = self.has_connected_device()
+        if not serial:
+            return []
+        ok, out = self._run_media_helper(serial, ["queue"], timeout=5.0)
+        if not ok or not out:
+            return []
+        items: list[QueueTrackItem] = []
+        for line in out.splitlines():
+            if not line.startswith("QITEM\t"):
+                continue
+            parts = line.split("\t", 4)
+            if len(parts) < 4:
+                continue
+            try:
+                qid = int(parts[1])
+            except ValueError:
+                continue
+            is_active = parts[2] == "1"
+            title = parts[3].strip()
+            artist = parts[4].strip() if len(parts) >= 5 else ""
+            if title:
+                items.append(
+                    QueueTrackItem(
+                        queue_id=qid,
+                        title=title,
+                        artist=artist,
+                        is_active=is_active,
+                    )
+                )
+        return items
+
+    def play_queue_item(self, queue_id: int) -> bool:
+        """Skip directly to a queue item ID on the connected Android phone."""
+        serial = self.has_connected_device()
+        if not serial:
+            return False
+        ok, out = self._run_media_helper(serial, ["play_queue_item", str(int(queue_id))], timeout=4.0)
+        return ok and out.startswith("OK ")

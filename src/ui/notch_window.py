@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+from ctypes import wintypes
 from datetime import datetime
 from enum import Enum
 import math
@@ -11,9 +12,10 @@ import time
 from typing import Optional
 
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QCursor, QFont, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QCursor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QApplication,
+    QFrame,
     QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
@@ -25,8 +27,10 @@ from PySide6.QtWidgets import (
 from src.models import LyricsData, NotificationItem, PlaybackState, TrackInfo
 from src.ui.lyrics_widget import SyncedLyricsWidget
 from src.ui.notifications_widget import NotificationBannerWidget, NotificationCenterWidget
+from src.ui.queue_widget import QueueWidget
 from src.ui.volume_mixer_widget import VolumeMixerWidget
 from src.ui.widgets import (
+    DockTabButton,
     EqualizerWidget,
     MarqueeLabel,
     MusicVisualizerWidget,
@@ -52,6 +56,7 @@ class NotchState(str, Enum):
     NOTIFICATION_TOAST = "notification_toast"
     EXPANDED = "expanded"
     LYRICS = "lyrics"
+    QUEUE = "queue"
     NOTIFICATIONS = "notifications"
     VOLUME_MIXER = "volume_mixer"
 
@@ -68,6 +73,12 @@ class NusaNotchWindow(QWidget):
     detect_requested = Signal()
     playback_command = Signal(str)
     like_toggled = Signal()
+    seek_requested = Signal(float)
+    seek_relative_requested = Signal(float)
+    shuffle_toggled = Signal()
+    repeat_toggled = Signal()
+    queue_refresh_requested = Signal()
+    queue_item_selected = Signal(int)
     pin_changed = Signal(bool)
     lyrics_offset_changed = Signal(float)
     romanize_toggled = Signal(bool)
@@ -80,8 +91,8 @@ class NusaNotchWindow(QWidget):
     update_notification_clicked = Signal()
     audio_bridge_requested = Signal()
 
-    CANVAS_W = 540
-    CANVAS_H = 544
+    CANVAS_W = 556
+    CANVAS_H = 576
 
     EAR_W = 14
     STUB_W = 68
@@ -93,11 +104,11 @@ class NusaNotchWindow(QWidget):
     COLLAPSED_H = 38
     PEEK_W = 368
     PEEK_H = 74
-    TOAST_W = 508
+    TOAST_W = 516
     TOAST_H = 114
-    EXPANDED_W = 486
-    EXPANDED_H = 238
-    DRAWER_H = 510
+    EXPANDED_W = 504
+    EXPANDED_H = 274
+    DRAWER_H = 548
 
     def __init__(
         self,
@@ -152,6 +163,7 @@ class NusaNotchWindow(QWidget):
             Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowStaysOnTopHint
             | Qt.WindowType.Tool
+            | Qt.WindowType.WindowDoesNotAcceptFocus
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
@@ -283,99 +295,123 @@ class NusaNotchWindow(QWidget):
 
         self._source_badge = QLabel("", self._header_bar)
         self._source_badge.setStyleSheet(
-            "background: rgba(255,255,255,0.09); color: #B8B8C6; "
-            "border-radius: 6px; padding: 2px 7px; font-size: 10.5px; font-weight: 600;"
+            "background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.08); "
+            "color: #C8C8D6; border-radius: 7px; padding: 2px 8px; font-size: 10px; font-weight: 600;"
         )
         self._source_badge.hide()
 
-        self._bell_btn = NusaIconButton("bell", size=26, parent=self._header_bar)
+        util_capsule = QFrame(self._header_bar)
+        util_capsule.setStyleSheet(
+            "QFrame { background: rgba(255,255,255,0.05); "
+            "border: 1px solid rgba(255,255,255,0.06); border-radius: 12px; }"
+        )
+        ul = QHBoxLayout(util_capsule)
+        ul.setContentsMargins(4, 1, 4, 1)
+        ul.setSpacing(2)
+
+        self._bell_btn = NusaIconButton("bell", size=24, parent=util_capsule)
         self._bell_btn.setToolTip("Ver notificaciones de Windows")
         self._bell_btn.clicked.connect(self._toggle_notifications_panel)
 
-        self._audio_btn = NusaIconButton("headphones", size=26, parent=self._header_bar)
-        self._audio_btn.setToolTip("Audio del celular en PC (USB-C / Bluetooth)")
-        self._audio_btn.clicked.connect(self.audio_bridge_requested.emit)
-
-        self._detect_btn = NusaIconButton("detect", size=26, parent=self._header_bar)
+        self._detect_btn = NusaIconButton("detect", size=24, parent=util_capsule)
         self._detect_btn.setToolTip("Actualizar estado de música")
         self._detect_btn.clicked.connect(self.detect_requested.emit)
 
-        self._pin_btn = NusaIconButton("pin", size=26, parent=self._header_bar)
+        self._pin_btn = NusaIconButton("pin", size=24, parent=util_capsule)
         self._pin_btn.setToolTip("Fijar notch abierto")
         self._pin_btn.setActive(self._pinned)
         self._pin_btn.clicked.connect(self._toggle_pin)
+
+        ul.addWidget(self._bell_btn)
+        ul.addWidget(self._detect_btn)
+        ul.addWidget(self._pin_btn)
 
         hl.addWidget(self._hdr_dot)
         hl.addWidget(self._hdr_datetime)
         hl.addStretch(1)
         hl.addWidget(self._source_badge)
-        hl.addWidget(self._bell_btn)
-        hl.addWidget(self._audio_btn)
-        hl.addWidget(self._detect_btn)
-        hl.addWidget(self._pin_btn)
+        hl.addWidget(util_capsule)
         self._header_bar.hide()
         root.addWidget(self._header_bar)
 
-        # ---- 4. EXPANDED MUSIC PLAYER ----
+        # ---- 4. EXPANDED MUSIC PLAYER (Apple Dynamic Island Zones) ----
         self._player_body = QWidget(self._pill_host)
         el = QVBoxLayout(self._player_body)
-        el.setContentsMargins(2, 8, 2, 0)
-        el.setSpacing(8)
+        el.setContentsMargins(2, 6, 2, 0)
+        el.setSpacing(6)
 
-        mid_row = QHBoxLayout()
-        mid_row.setSpacing(14)
+        # Zone A: Elevated Now Playing Glass Card
+        now_card = QFrame(self._player_body)
+        now_card.setFixedHeight(84)
+        now_card.setStyleSheet(
+            "QFrame { background: rgba(255,255,255,0.045); "
+            "border: 1px solid rgba(255,255,255,0.07); border-radius: 16px; }"
+        )
+        mid_row = QHBoxLayout(now_card)
+        mid_row.setContentsMargins(9, 9, 10, 9)
+        mid_row.setSpacing(12)
 
-        self._cover = RoundedCoverLabel(radius=14, parent=self._player_body)
-        self._cover.setFixedSize(72, 72)
+        self._cover = RoundedCoverLabel(radius=12, parent=now_card)
+        self._cover.setFixedSize(66, 66)
         mid_row.addWidget(self._cover)
 
         meta_col = QVBoxLayout()
-        meta_col.setContentsMargins(0, 4, 0, 4)
-        meta_col.setSpacing(4)
+        meta_col.setContentsMargins(0, 2, 0, 2)
+        meta_col.setSpacing(2)
 
-        self._title_lbl = MarqueeLabel(self._player_body)
-        self._title_lbl.setMinimumHeight(26)
+        self._title_lbl = MarqueeLabel(now_card)
+        self._title_lbl.setMinimumHeight(24)
         self._title_lbl.setCustomFont(QFont("Segoe UI", 14.5, QFont.Weight.Bold))
         self._title_lbl.setTextColor(QColor("#FFFFFF"))
         self._title_lbl.setText("Sin reproducción")
 
-        self._artist_lbl = MarqueeLabel(self._player_body)
-        self._artist_lbl.setMinimumHeight(22)
+        self._artist_lbl = MarqueeLabel(now_card)
+        self._artist_lbl.setMinimumHeight(20)
         self._artist_lbl.setCustomFont(QFont("Segoe UI", 11.5, QFont.Weight.Normal))
-        self._artist_lbl.setTextColor(QColor("#A8A8B6"))
+        self._artist_lbl.setTextColor(QColor("#A4A4B4"))
         self._artist_lbl.setText("Conecta tu celular por USB o reproduce música")
+
+        self._album_lbl = QLabel("", now_card)
+        self._album_lbl.setStyleSheet(
+            "background: transparent; border: none; color: #727284; "
+            "font-family: 'Segoe UI'; font-size: 10px; font-weight: 500;"
+        )
+        self._album_lbl.hide()
 
         meta_col.addWidget(self._title_lbl)
         meta_col.addWidget(self._artist_lbl)
+        meta_col.addWidget(self._album_lbl)
         meta_col.addStretch(1)
         mid_row.addLayout(meta_col, 1)
 
-        self._like_btn = NusaIconButton("heart", size=32, parent=self._player_body)
+        self._like_btn = NusaIconButton("heart", size=32, parent=now_card)
         self._like_btn.setToolTip("Agregar a Me gusta")
         self._like_btn.clicked.connect(self._on_like_clicked)
         self._like_btn.hide()
         mid_row.addWidget(self._like_btn, 0, Qt.AlignmentFlag.AlignVCenter)
-        el.addLayout(mid_row)
+        el.addWidget(now_card)
 
-        # Minimalist symmetric audio spectrum visualizer
+        # Zone B: Minimalist symmetric audio spectrum visualizer
         self._visualizer = MusicVisualizerWidget(num_bars=32, parent=self._player_body)
-        self._visualizer.setFixedHeight(30)
+        self._visualizer.setFixedHeight(24)
         el.addWidget(self._visualizer)
 
-        # Progress bar row
+        # Zone C: Interactive Apple-style scrubber row
         prog_row = QHBoxLayout()
-        prog_row.setSpacing(10)
+        prog_row.setSpacing(8)
 
-        time_style = "color: #888896; font-family: 'Segoe UI'; font-size: 12px; font-weight: 600;"
+        time_style = "color: #888896; font-family: 'Segoe UI'; font-size: 11px; font-weight: 600;"
         self._elapsed_lbl = QLabel("00:00", self._player_body)
         self._elapsed_lbl.setStyleSheet(time_style)
-        self._elapsed_lbl.setFixedWidth(40)
+        self._elapsed_lbl.setFixedWidth(38)
 
         self._progress_bar = NotchProgressBar(self._player_body)
+        self._progress_bar.scrub_preview.connect(self._on_scrub_preview)
+        self._progress_bar.seek_requested.connect(self._on_seek_requested)
 
         self._rem_lbl = QLabel("-00:00", self._player_body)
         self._rem_lbl.setStyleSheet(time_style)
-        self._rem_lbl.setFixedWidth(46)
+        self._rem_lbl.setFixedWidth(44)
         self._rem_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
         prog_row.addWidget(self._elapsed_lbl)
@@ -383,22 +419,40 @@ class NusaNotchWindow(QWidget):
         prog_row.addWidget(self._rem_lbl)
         el.addLayout(prog_row)
 
-        # Bottom controls row
+        # Zone D: Centered full transport controls with elevated hero Play/Pause
         ctrl_row = QHBoxLayout()
-        ctrl_row.setSpacing(6)
+        ctrl_row.setSpacing(8)
 
-        self._lyrics_btn = NusaIconButton("lyrics", size=30, parent=self._player_body)
-        self._lyrics_btn.setToolTip("Mostrar / ocultar letra sincronizada")
-        self._lyrics_btn.clicked.connect(self._toggle_lyrics)
+        self._shuffle_btn = NusaIconButton("shuffle", size=28, parent=self._player_body)
+        self._shuffle_btn.setToolTip("Aleatorio")
+        self._shuffle_btn.clicked.connect(self.shuffle_toggled.emit)
+        self._shuffle_btn.hide()
+
+        self._back10_btn = NusaIconButton("back10", size=28, parent=self._player_body)
+        self._back10_btn.setToolTip("Retroceder 10 segundos")
+        self._back10_btn.clicked.connect(lambda: self.seek_relative_requested.emit(-10.0))
+        self._back10_btn.hide()
 
         self._prev_btn = NusaIconButton("prev", size=30, parent=self._player_body)
         self._prev_btn.clicked.connect(lambda: self.playback_command.emit("prev"))
 
-        self._play_btn = NusaIconButton("play", size=32, parent=self._player_body)
+        self._play_btn = NusaIconButton(
+            "play", size=38, parent=self._player_body, hero_circle=True
+        )
         self._play_btn.clicked.connect(lambda: self.playback_command.emit("play_pause"))
 
         self._next_btn = NusaIconButton("next", size=30, parent=self._player_body)
         self._next_btn.clicked.connect(lambda: self.playback_command.emit("next"))
+
+        self._fwd10_btn = NusaIconButton("fwd10", size=28, parent=self._player_body)
+        self._fwd10_btn.setToolTip("Adelantar 10 segundos")
+        self._fwd10_btn.clicked.connect(lambda: self.seek_relative_requested.emit(10.0))
+        self._fwd10_btn.hide()
+
+        self._repeat_btn = NusaIconButton("repeat", size=28, parent=self._player_body)
+        self._repeat_btn.setToolTip("Repetir")
+        self._repeat_btn.clicked.connect(self.repeat_toggled.emit)
+        self._repeat_btn.hide()
 
         self._detect_pill = QPushButton("Actualizar", self._player_body)
         self._detect_pill.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -423,21 +477,52 @@ class NusaNotchWindow(QWidget):
         )
         self._detect_pill.clicked.connect(self.detect_requested.emit)
 
-        self._vol_btn = NusaIconButton("volume", size=30, parent=self._player_body)
+        ctrl_row.addStretch(1)
+        ctrl_row.addWidget(self._shuffle_btn)
+        ctrl_row.addWidget(self._back10_btn)
+        ctrl_row.addWidget(self._prev_btn)
+        ctrl_row.addWidget(self._play_btn)
+        ctrl_row.addWidget(self._next_btn)
+        ctrl_row.addWidget(self._fwd10_btn)
+        ctrl_row.addWidget(self._repeat_btn)
+        ctrl_row.addWidget(self._detect_pill)
+        ctrl_row.addStretch(1)
+        el.addLayout(ctrl_row)
+
+        # Zone E: Apple Segmented Feature Dock
+        dock_frame = QFrame(self._player_body)
+        dock_frame.setFixedHeight(34)
+        dock_frame.setStyleSheet(
+            "QFrame { background: rgba(255,255,255,0.04); "
+            "border: 1px solid rgba(255,255,255,0.06); border-radius: 12px; }"
+        )
+        dock_row = QHBoxLayout(dock_frame)
+        dock_row.setContentsMargins(3, 2, 3, 2)
+        dock_row.setSpacing(3)
+
+        self._lyrics_btn = DockTabButton("Letra", dock_frame)
+        self._lyrics_btn.setToolTip("Mostrar / ocultar letra sincronizada")
+        self._lyrics_btn.clicked.connect(self._toggle_lyrics)
+
+        self._queue_btn = DockTabButton("Cola", dock_frame)
+        self._queue_btn.setToolTip("Ver cola de reproducción del celular")
+        self._queue_btn.clicked.connect(self._toggle_queue)
+
+        self._vol_btn = DockTabButton("Volumen", dock_frame)
         self._vol_btn.setToolTip("Mezclador de volumen (clic derecho para silenciar)")
         self._vol_btn.clicked.connect(self._toggle_volume_mixer)
         self._vol_btn.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._vol_btn.customContextMenuRequested.connect(self._toggle_mute)
 
-        ctrl_row.addWidget(self._lyrics_btn)
-        ctrl_row.addStretch(1)
-        ctrl_row.addWidget(self._prev_btn)
-        ctrl_row.addWidget(self._play_btn)
-        ctrl_row.addWidget(self._next_btn)
-        ctrl_row.addWidget(self._detect_pill)
-        ctrl_row.addStretch(1)
-        ctrl_row.addWidget(self._vol_btn)
-        el.addLayout(ctrl_row)
+        self._audio_btn = DockTabButton("Audio", dock_frame)
+        self._audio_btn.setToolTip("Audio del celular en PC (USB-C / Bluetooth)")
+        self._audio_btn.clicked.connect(self.audio_bridge_requested.emit)
+
+        dock_row.addWidget(self._lyrics_btn, 1)
+        dock_row.addWidget(self._queue_btn, 1)
+        dock_row.addWidget(self._vol_btn, 1)
+        dock_row.addWidget(self._audio_btn, 1)
+        el.addWidget(dock_frame)
 
         self._player_body.hide()
         root.addWidget(self._player_body)
@@ -499,15 +584,34 @@ class NusaNotchWindow(QWidget):
 
         self._volume_mixer = VolumeMixerWidget(self._volume_ctrl, self._mixer_container)
         self._volume_mixer.master_mute_changed.connect(
-            lambda muted: self._vol_btn.setIconName("muted" if muted else "volume")
+            lambda muted: self._vol_btn.setDotColor("#FF5A5F" if muted else None)
         )
         self._volume_mixer.master_volume_changed.connect(
-            lambda val: self._vol_btn.setIconName("muted" if val == 0 else "volume")
+            lambda val: self._vol_btn.setDotColor("#FF5A5F" if val == 0 else None)
         )
         ml.addWidget(self._volume_mixer, 1)
 
         self._mixer_container.hide()
         root.addWidget(self._mixer_container, 1)
+
+        # ---- 8. UP NEXT QUEUE DRAWER ----
+        self._queue_container = QWidget(self._pill_host)
+        ql = QVBoxLayout(self._queue_container)
+        ql.setContentsMargins(0, 6, 0, 0)
+        ql.setSpacing(4)
+
+        div_q = QWidget(self._queue_container)
+        div_q.setFixedHeight(1)
+        div_q.setStyleSheet("background-color: rgba(255, 255, 255, 0.09);")
+        ql.addWidget(div_q)
+
+        self._queue_widget = QueueWidget(self._queue_container)
+        self._queue_widget.refresh_requested.connect(self.queue_refresh_requested.emit)
+        self._queue_widget.track_selected.connect(self.queue_item_selected.emit)
+        ql.addWidget(self._queue_widget, 1)
+
+        self._queue_container.hide()
+        root.addWidget(self._queue_container, 1)
 
         self._sync_transport_visibility()
 
@@ -619,9 +723,12 @@ class NusaNotchWindow(QWidget):
         self._notif_center.setSuppressChecked(checked)
 
     def set_phone_audio_status(self, mode: str, state: str, label: str) -> None:
-        self._audio_btn.setActive(state == "connected")
+        self._audio_btn.setDotColor("#5CE1A6" if state == "connected" else None)
         mode_txt = {"usb": "USB-C", "bluetooth": "Bluetooth", "off": "Desactivado"}.get(mode, mode)
         self._audio_btn.setToolTip(f"Audio del celular ({mode_txt}): {label}")
+
+    def set_queue_items(self, items: list) -> None:
+        self._queue_widget.setItems(items)
 
     def on_phone_connected(self) -> None:
         """Auto-wake notch from hidden stub when phone connects via USB."""
@@ -716,10 +823,11 @@ class NusaNotchWindow(QWidget):
         self._mark_activity()
         self._music_peek_timer.stop()
         self._toast_banner.setNotification(item)
-        # If user already has Expanded / Lyrics / Notifications / Mixer open, only update badge
+        # If user already has Expanded / Lyrics / Queue / Notifications / Mixer open, only update badge
         if self._state in (
             NotchState.EXPANDED,
             NotchState.LYRICS,
+            NotchState.QUEUE,
             NotchState.NOTIFICATIONS,
             NotchState.VOLUME_MIXER,
         ):
@@ -790,6 +898,7 @@ class NusaNotchWindow(QWidget):
             self._lyrics_open = False
         self._state = state
         self._lyrics_btn.setActive(self._lyrics_open)
+        self._queue_btn.setActive(state == NotchState.QUEUE)
         self._bell_btn.setActive(state == NotchState.NOTIFICATIONS)
         self._vol_btn.setActive(state == NotchState.VOLUME_MIXER)
         if state == NotchState.VOLUME_MIXER:
@@ -798,6 +907,8 @@ class NusaNotchWindow(QWidget):
                 self._mixer_refresh_timer.start()
         else:
             self._mixer_refresh_timer.stop()
+        if state == NotchState.QUEUE:
+            self.queue_refresh_requested.emit()
         self._update_visible_panels()
         self._set_targets_for_state(state)
         self._ensure_viz_timer()
@@ -934,7 +1045,12 @@ class NusaNotchWindow(QWidget):
             return (float(self.PEEK_W), float(self.PEEK_H), 20.0, 13.0)
         if state == NotchState.NOTIFICATION_TOAST:
             return (float(self.TOAST_W), float(self.TOAST_H), 22.0, float(self.EAR_W))
-        if state in (NotchState.LYRICS, NotchState.NOTIFICATIONS, NotchState.VOLUME_MIXER):
+        if state in (
+            NotchState.LYRICS,
+            NotchState.QUEUE,
+            NotchState.NOTIFICATIONS,
+            NotchState.VOLUME_MIXER,
+        ):
             return (float(self.EXPANDED_W), float(self.DRAWER_H), 26.0, float(self.EAR_W))
         return (float(self.EXPANDED_W), float(self.EXPANDED_H), 24.0, float(self.EAR_W))
 
@@ -947,10 +1063,16 @@ class NusaNotchWindow(QWidget):
         is_header = s in (
             NotchState.EXPANDED,
             NotchState.LYRICS,
+            NotchState.QUEUE,
             NotchState.NOTIFICATIONS,
             NotchState.VOLUME_MIXER,
         )
-        is_player = s in (NotchState.EXPANDED, NotchState.LYRICS, NotchState.VOLUME_MIXER)
+        is_player = s in (
+            NotchState.EXPANDED,
+            NotchState.LYRICS,
+            NotchState.QUEUE,
+            NotchState.VOLUME_MIXER,
+        )
 
         self._pill_host.setVisible(not is_stub)
         self._collapsed_bar.setVisible(is_collapsed)
@@ -959,6 +1081,7 @@ class NusaNotchWindow(QWidget):
         self._header_bar.setVisible(is_header)
         self._player_body.setVisible(is_player)
         self._lyrics_container.setVisible(s == NotchState.LYRICS)
+        self._queue_container.setVisible(s == NotchState.QUEUE)
         self._notif_container.setVisible(s == NotchState.NOTIFICATIONS)
         self._mixer_container.setVisible(s == NotchState.VOLUME_MIXER)
 
@@ -1076,7 +1199,10 @@ class NusaNotchWindow(QWidget):
                 and not inside
                 and (
                     self._state in (NotchState.NOTIFICATIONS, NotchState.NOTIFICATION_TOAST)
-                    or (self._state == NotchState.VOLUME_MIXER and not self._pinned)
+                    or (
+                        self._state in (NotchState.VOLUME_MIXER, NotchState.QUEUE)
+                        and not self._pinned
+                    )
                 )
             ):
                 self.collapse()
@@ -1123,6 +1249,10 @@ class NusaNotchWindow(QWidget):
         if has_track:
             self._title_lbl.setText(t.title)
             self._artist_lbl.setText(t.artist or "Artista desconocido")
+            album_clean = (t.album or "").strip()
+            show_album = bool(album_clean) and album_clean.lower() != t.title.strip().lower()
+            self._album_lbl.setText(album_clean if show_album else "")
+            self._album_lbl.setVisible(show_album)
             self._cover.setPixmapBytes(t.cover_bytes)
             self._mini_cover.setPixmapBytes(t.cover_bytes)
             self._peek_cover.setPixmapBytes(t.cover_bytes)
@@ -1146,6 +1276,7 @@ class NusaNotchWindow(QWidget):
         else:
             self._title_lbl.setText("Sin reproducción")
             self._artist_lbl.setText(self._status_hint or "Conecta tu celular por USB o reproduce música")
+            self._album_lbl.hide()
             self._cover.setPixmapBytes(None)
             self._mini_cover.setPixmapBytes(None)
             self._peek_cover.setPixmapBytes(None)
@@ -1162,11 +1293,34 @@ class NusaNotchWindow(QWidget):
         self._update_progress_labels()
 
     def _sync_transport_visibility(self) -> None:
-        can_ctrl = self._track.can_control and self._has_active_track()
+        t = self._track
+        has = self._has_active_track()
+        can_ctrl = t.can_control and has
         self._prev_btn.setVisible(can_ctrl)
         self._play_btn.setVisible(can_ctrl)
         self._next_btn.setVisible(can_ctrl)
         self._detect_pill.setVisible(not can_ctrl)
+        self._shuffle_btn.setVisible(can_ctrl and t.can_shuffle)
+        self._repeat_btn.setVisible(can_ctrl and t.can_repeat)
+        self._back10_btn.setVisible(can_ctrl and t.can_seek)
+        self._fwd10_btn.setVisible(can_ctrl and t.can_seek)
+        self._progress_bar.setSeekable(can_ctrl and t.can_seek and t.duration_sec > 0)
+
+    def _on_scrub_preview(self, ratio: float) -> None:
+        dur = max(0.0, self._track.duration_sec)
+        if dur <= 0:
+            return
+        pos = dur * max(0.0, min(1.0, ratio))
+        self._elapsed_lbl.setText(_fmt_mmss(pos))
+        self._rem_lbl.setText(f"-{_fmt_mmss(max(0.0, dur - pos))}")
+
+    def _on_seek_requested(self, ratio: float) -> None:
+        dur = max(0.0, self._track.duration_sec)
+        if dur <= 0:
+            return
+        self._mark_activity()
+        target_sec = dur * max(0.0, min(1.0, ratio))
+        self.seek_requested.emit(target_sec)
 
     def _update_progress_labels(self) -> None:
         t = self._track
@@ -1193,6 +1347,13 @@ class NusaNotchWindow(QWidget):
             self.set_state(NotchState.EXPANDED)
         else:
             self.set_state(NotchState.LYRICS)
+
+    def _toggle_queue(self) -> None:
+        self._mark_activity()
+        if self._state == NotchState.QUEUE:
+            self.set_state(NotchState.EXPANDED)
+        else:
+            self.set_state(NotchState.QUEUE)
 
     def _on_like_clicked(self) -> None:
         if not self._track.can_like:
@@ -1263,14 +1424,20 @@ class NusaNotchWindow(QWidget):
     def _toggle_mute(self, _pos) -> None:
         muted = self._volume_ctrl.toggle_mute()
         if muted is not None:
-            self._vol_btn.setIconName("muted" if muted else "volume")
+            self._vol_btn.setDotColor("#FF5A5F" if muted else None)
             if self._state == NotchState.VOLUME_MIXER:
                 self._volume_mixer.refresh()
 
     def _auto_collapse_if_allowed(self) -> None:
         if (
             self._pinned
-            or self._state in (NotchState.LYRICS, NotchState.NOTIFICATIONS, NotchState.VOLUME_MIXER)
+            or self._state
+            in (
+                NotchState.LYRICS,
+                NotchState.QUEUE,
+                NotchState.NOTIFICATIONS,
+                NotchState.VOLUME_MIXER,
+            )
             or self._cursor_inside
         ):
             return
@@ -1280,7 +1447,32 @@ class NusaNotchWindow(QWidget):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        if os.name == "nt":
+            try:
+                hwnd = int(self.winId())
+                user32 = ctypes.windll.user32
+                get_long = getattr(user32, "GetWindowLongPtrW", user32.GetWindowLongW)
+                set_long = getattr(user32, "SetWindowLongPtrW", user32.SetWindowLongW)
+                get_long.restype = ctypes.c_ssize_t
+                get_long.argtypes = [wintypes.HWND, ctypes.c_int]
+                set_long.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+                ex_style = int(get_long(hwnd, -20))  # GWL_EXSTYLE
+                WS_EX_NOACTIVATE = 0x08000000
+                if not (ex_style & WS_EX_NOACTIVATE):
+                    set_long(hwnd, -20, ex_style | WS_EX_NOACTIVATE)
+            except Exception:
+                pass
         self._sync_tab_watcher_params()
+
+    def nativeEvent(self, eventType, message):
+        if os.name == "nt":
+            try:
+                msg = wintypes.MSG.from_address(int(message))
+                if msg.message == 0x0021:  # WM_MOUSEACTIVATE
+                    return True, 3  # MA_NOACTIVATE
+            except Exception:
+                pass
+        return super().nativeEvent(eventType, message)
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
@@ -1333,10 +1525,13 @@ class NusaNotchWindow(QWidget):
         path.closeSubpath()
 
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#050507"))
+        bg_grad = QLinearGradient(0.0, 0.0, 0.0, max(1.0, h))
+        bg_grad.setColorAt(0.0, QColor("#0D0E13"))
+        bg_grad.setColorAt(1.0, QColor("#07070A"))
+        painter.setBrush(bg_grad)
         painter.drawPath(path)
 
-        # Subtle edge highlight
+        # Delicate Apple hairline glass rim
         border = QPainterPath()
         start_y = min(ear, h * 0.6)
         border.moveTo(left + ear + 0.5, start_y)
@@ -1345,7 +1540,7 @@ class NusaNotchWindow(QWidget):
         border.lineTo(right - ear - br, h - 0.5)
         border.quadTo(right - ear - 0.5, h - 0.5, right - ear - 0.5, h - br)
         border.lineTo(right - ear - 0.5, start_y)
-        painter.setPen(QPen(QColor(255, 255, 255, 28 if self._state == NotchState.HIDDEN_STUB else 24), 1.0))
+        painter.setPen(QPen(QColor(255, 255, 255, 34 if self._state == NotchState.HIDDEN_STUB else 30), 1.0))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawPath(border)
 

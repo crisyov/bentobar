@@ -164,11 +164,13 @@ Sessions Stack - have 1 sessions:
       package=com.spotify.music
       active=true
       rating type=2
-      state=PlaybackState {state=PLAYING(3), position=1000, buffered position=0, speed=1.0, updated=1000, custom actions=[Action:mName='Agregar a la colección, mIcon=1, Action:mName='Iniciar radio, mIcon=2]}
+      state=PlaybackState {state=PLAYING(3), position=1000, buffered position=0, speed=1.0, updated=1000, actions=142260, custom actions=[Action:mName='Agregar a la colección, mIcon=1, Action:mName='Iniciar radio, mIcon=2]}
       metadata: size=21, description=Dance All Night, FOVOS, Dance All Night
+      queueTitle=Play Queue, size=35
 """
     sp1 = adb._parse_media_session_dump(sp_unliked, phone_uptime_ms=1000.0)
     assert sp1 is not None and sp1.can_like is True and sp1.is_liked is False
+    assert sp1.can_seek is True and sp1.can_shuffle is True and sp1.can_repeat is True and sp1.has_queue is True
 
     sp_liked = sp_unliked.replace("Agregar a la colección", "Eliminar de la colección")
     sp2 = adb._parse_media_session_dump(sp_liked, phone_uptime_ms=1000.0)
@@ -472,6 +474,35 @@ def test_volume_mixer() -> None:
     print(f"[PASS] Per-app Volume Mixer ({len(sessions)} sessions enumerated)")
 
 
+def test_apple_ui_and_no_focus_steal() -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication
+    from src.models import QueueTrackItem
+    from src.ui.notch_window import NusaNotchWindow
+    from src.ui.queue_widget import QueueWidget
+    from src.ui.widgets import NotchProgressBar
+
+    _ = QApplication.instance() or QApplication([])
+    notch = NusaNotchWindow(auto_hide_on_browser=False)
+    try:
+        assert bool(notch.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus)
+        pb = NotchProgressBar()
+        pb.setSeekable(True)
+        pb.setProgress(0.45)
+
+        qw = QueueWidget()
+        qw.setItems(
+            [
+                QueueTrackItem(queue_id=1, title="Track A", artist="Artist A", is_active=True),
+                QueueTrackItem(queue_id=2, title="Track B", artist="Artist B", is_active=False),
+            ]
+        )
+        assert qw._count_lbl.text() == "2"
+    finally:
+        notch.stop_watchers()
+    print("[PASS] Apple-style UI, interactive scrubber, QueueWidget & WindowDoesNotAcceptFocus")
+
+
 if __name__ == "__main__":
     test_lrc_parser_and_offset()
     test_adb_parser()
@@ -483,6 +514,7 @@ if __name__ == "__main__":
     test_phone_audio_bridge_components()
     test_visualizer_and_spectrum()
     test_volume_mixer()
+    test_apple_ui_and_no_focus_steal()
     test_lrclib_live_fetch()
     test_cover_art_metadata_fetch()
     print("ALL_CORE_TESTS_PASSED")

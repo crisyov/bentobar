@@ -277,6 +277,10 @@ class _UiaNotificationHandler:
             ctypes.c_int, ctypes.c_int, wintypes.UINT,
         ]
         self._user32.SetWindowPos.restype = wintypes.BOOL
+        self._user32.GetForegroundWindow.argtypes = []
+        self._user32.GetForegroundWindow.restype = wintypes.HWND
+        self._user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+        self._user32.SetForegroundWindow.restype = wintypes.BOOL
 
     def init_com_uia(self) -> bool:
         """Initialize COM + IUIAutomation on the current worker thread."""
@@ -326,11 +330,32 @@ class _UiaNotificationHandler:
         if not hwnd:
             return
         try:
-            self._user32.ShowWindow(hwnd, 0)  # SW_HIDE
             # SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
-            self._user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, 0x0080 | 0x0002 | 0x0001 | 0x0004 | 0x0010)
+            self._user32.SetWindowPos(
+                hwnd, 0, 0, 0, 0, 0, 0x0080 | 0x0002 | 0x0001 | 0x0004 | 0x0010
+            )
         except Exception:
             pass
+
+    def _dismiss_without_focus_steal(self, elem, hwnd: int) -> bool:
+        """Invoke Dismiss/Close and hide toast without stealing keyboard focus."""
+        prev_fg = 0
+        try:
+            prev_fg = int(self._user32.GetForegroundWindow() or 0)
+        except Exception:
+            prev_fg = 0
+
+        invoked = self._invoke_dismiss_button(elem)
+        self._hide_hwnd(hwnd)
+
+        if prev_fg:
+            try:
+                cur_fg = int(self._user32.GetForegroundWindow() or 0)
+                if cur_fg != prev_fg:
+                    self._user32.SetForegroundWindow(prev_fg)
+            except Exception:
+                pass
+        return invoked
 
     def _invoke_dismiss_button(self, container_elem) -> bool:
         """Find Dismiss/Close button inside a toast UIA subtree and invoke it."""
@@ -406,8 +431,7 @@ class _UiaNotificationHandler:
                         if suppress_toasts:
                             if self._on_before_dismiss_win_toast:
                                 self._on_before_dismiss_win_toast()
-                            invoked = self._invoke_dismiss_button(elem)
-                            self._hide_hwnd(hwnd)
+                            invoked = self._dismiss_without_focus_steal(elem, hwnd)
                             if invoked or hwnd:
                                 acted += 1
                         continue
@@ -420,8 +444,7 @@ class _UiaNotificationHandler:
                     if is_teams_win and capture_enabled:
                         if hwnd and hwnd in self._handled_hwnds:
                             if suppress_toasts:
-                                self._invoke_dismiss_button(elem)
-                                self._hide_hwnd(hwnd)
+                                self._dismiss_without_focus_steal(elem, hwnd)
                             continue
 
                         raw_texts = self._collect_texts(elem, name)
@@ -437,8 +460,7 @@ class _UiaNotificationHandler:
                                 acted += 1
 
                             if suppress_toasts:
-                                self._invoke_dismiss_button(elem)
-                                self._hide_hwnd(hwnd)
+                                self._dismiss_without_focus_steal(elem, hwnd)
                 except Exception:
                     continue
         except Exception:

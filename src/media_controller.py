@@ -26,7 +26,9 @@ class MediaController(QObject):
     spectrum_updated = Signal(list, float)
     status_changed = Signal(str)
     phone_connected = Signal()
+    queue_updated = Signal(list)
     _poll_soon_requested = Signal()
+    _queue_refresh_soon = Signal()
 
     def __init__(self, source_mode: str = "auto", parent: Optional[QObject] = None) -> None:
         super().__init__(parent)
@@ -60,6 +62,9 @@ class MediaController(QObject):
         self._poll_timer.timeout.connect(self._trigger_background_poll)
         self._poll_soon_requested.connect(
             lambda: QTimer.singleShot(450, self._trigger_background_poll)
+        )
+        self._queue_refresh_soon.connect(
+            lambda: QTimer.singleShot(650, self.refresh_queue)
         )
 
         self._smtc_loop = asyncio.new_event_loop()
@@ -154,6 +159,66 @@ class MediaController(QObject):
             self._poll_soon_requested.emit()
 
         threading.Thread(target=_worker, name="ToggleLikeWorker", daemon=True).start()
+
+    def seek_to(self, position_sec: float) -> None:
+        """Seek the active ADB media session to an absolute timestamp."""
+        if self._active_track.source != MediaSourceType.ADB or not self._active_track.can_seek:
+            return
+        dur = self._active_track.duration_sec
+        target = max(0.0, float(position_sec))
+        if dur > 0:
+            target = min(dur, target)
+        self._active_track.position_sec = target
+        self.position_updated.emit(self._active_track)
+
+        def _worker() -> None:
+            self._adb.seek_to(target)
+            self._poll_soon_requested.emit()
+
+        threading.Thread(target=_worker, name="SeekWorker", daemon=True).start()
+
+    def seek_relative(self, delta_sec: float) -> None:
+        """Jump forward or backward relative to the current playback timestamp."""
+        if self._active_track.source != MediaSourceType.ADB or not self._active_track.can_seek:
+            return
+        self.seek_to(self._active_track.position_sec + delta_sec)
+
+    def toggle_shuffle(self) -> None:
+        if self._active_track.source != MediaSourceType.ADB:
+            return
+
+        def _worker() -> None:
+            self._adb.toggle_shuffle()
+            self._poll_soon_requested.emit()
+
+        threading.Thread(target=_worker, name="ShuffleWorker", daemon=True).start()
+
+    def toggle_repeat(self) -> None:
+        if self._active_track.source != MediaSourceType.ADB:
+            return
+
+        def _worker() -> None:
+            self._adb.toggle_repeat()
+            self._poll_soon_requested.emit()
+
+        threading.Thread(target=_worker, name="RepeatWorker", daemon=True).start()
+
+    def refresh_queue(self) -> None:
+        """Fetch the active Android session's Up Next queue in the background."""
+        def _worker() -> None:
+            items = self._adb.get_queue()
+            self.queue_updated.emit(items)
+
+        threading.Thread(target=_worker, name="QueueFetchWorker", daemon=True).start()
+
+    def play_queue_item(self, queue_id: int) -> None:
+        """Jump directly to a queue item ID on the connected phone."""
+        def _worker() -> None:
+            self._adb.play_queue_item(queue_id)
+            self._poll_soon_requested.emit()
+            self._queue_refresh_soon.emit()
+
+        threading.Thread(target=_worker, name="QueuePlayWorker", daemon=True).start()
 
     def _on_bt_spectrum(self, bands: list[float], rms: float) -> None:
         # Emitted safely via Qt queued connection to main thread
@@ -288,6 +353,12 @@ class MediaController(QObject):
             prev_state = self._active_track.playback_state
             prev_liked = self._active_track.is_liked
             prev_can_like = self._active_track.can_like
+            prev_caps = (
+                self._active_track.can_seek,
+                self._active_track.can_shuffle,
+                self._active_track.can_repeat,
+                self._active_track.has_queue,
+            )
 
             # Preserve cover/duration if same track
             if new_id and new_id == prev_id:
@@ -297,11 +368,13 @@ class MediaController(QObject):
                     track.duration_sec = self._active_track.duration_sec
 
             self._active_track = track
+            new_caps = (track.can_seek, track.can_shuffle, track.can_repeat, track.has_queue)
             changed = (
                 new_id != prev_id
                 or track.playback_state != prev_state
                 or track.is_liked != prev_liked
                 or track.can_like != prev_can_like
+                or new_caps != prev_caps
             )
 
             if new_id != prev_id:
