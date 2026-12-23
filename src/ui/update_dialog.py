@@ -22,7 +22,8 @@ from PySide6.QtWidgets import (
 )
 
 from src import GITHUB_REPO, __version__
-from src.ui.tray import _create_tray_icon
+from src.theme import build_dialog_qss, get_theme_manager
+from src.utils.resources import apply_win11_window_style, get_app_icon
 from src.utils.updater import (
     UpdateInfo,
     check_for_updates,
@@ -57,36 +58,19 @@ class UpdateDialog(QDialog):
         self._install_done.connect(self._on_install_done)
 
         self.setWindowTitle("Actualizaciones — BentoBar")
-        self.setWindowIcon(_create_tray_icon())
+        self.setWindowIcon(get_app_icon())
         self.setMinimumWidth(560)
         self.resize(580, 350)
-        self.setStyleSheet(
-            """
-            QDialog { background-color: #111115; color: #F2F2F7; font-family: 'Segoe UI'; }
-            QLabel { color: #D4D4DC; font-size: 12.5px; }
-            QTextEdit {
-                background-color: #18181E; color: #D4D4DC;
-                border: 1px solid #2A2A34; border-radius: 8px;
-                padding: 10px; font-size: 12px;
-            }
-            QPushButton {
-                background-color: #25252D; color: #FFFFFF;
-                border: none; border-radius: 8px; padding: 8px 14px; font-size: 12px;
-            }
-            QPushButton:hover { background-color: #32323D; }
-            QPushButton:disabled { background-color: #1B1B22; color: #666674; }
-            QPushButton#primary { background-color: #2B8A63; font-weight: 600; }
-            QPushButton#primary:hover { background-color: #34A476; }
-            QPushButton#primary:disabled { background-color: #1C352B; color: #6B8E80; }
-            """
-        )
+        tok = get_theme_manager().tokens
+        self.setStyleSheet(build_dialog_qss(tok))
+        apply_win11_window_style(int(self.winId()), dark=tok.is_dark, mica=True)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 18, 18, 18)
         layout.setSpacing(10)
 
         ver_lbl = QLabel(f"Versión instalada: v{__version__}   ·   Repo: {GITHUB_REPO}", self)
-        ver_lbl.setStyleSheet("color: #FFFFFF; font-size: 13px; font-weight: 600;")
+        ver_lbl.setStyleSheet(f"color: {tok.text_primary}; font-size: 13px; font-weight: 600;")
         layout.addWidget(ver_lbl)
 
         self._status_lbl = QLabel("Buscando actualizaciones en GitHub...", self)
@@ -98,19 +82,6 @@ class UpdateDialog(QDialog):
         self._progress_bar.setRange(0, 100)
         self._progress_bar.setValue(0)
         self._progress_bar.setTextVisible(False)
-        self._progress_bar.setStyleSheet(
-            """
-            QProgressBar {
-                background-color: #1C1C24;
-                border: 1px solid #2A2A34;
-                border-radius: 7px;
-            }
-            QProgressBar::chunk {
-                background-color: #5CE1A6;
-                border-radius: 6px;
-            }
-            """
-        )
         self._progress_bar.hide()
         layout.addWidget(self._progress_bar)
 
@@ -157,9 +128,10 @@ class UpdateDialog(QDialog):
             self._start_check()
 
     def _start_check(self) -> None:
+        tok = get_theme_manager().tokens
         self._recheck_btn.setEnabled(False)
         self._install_btn.setEnabled(False)
-        self._status_lbl.setStyleSheet("color: #D4D4DC; font-size: 12px;")
+        self._status_lbl.setStyleSheet(f"color: {tok.text_secondary}; font-size: 12px;")
         self._status_lbl.setText("Consultando GitHub Releases...")
         threading.Thread(
             target=lambda: self._check_done.emit(check_for_updates()),
@@ -167,34 +139,36 @@ class UpdateDialog(QDialog):
         ).start()
 
     def _on_check_done(self, info: UpdateInfo) -> None:
+        tok = get_theme_manager().tokens
         self._info = info
         self._recheck_btn.setEnabled(True)
         if info.error:
-            self._status_lbl.setStyleSheet("color: #F4C259; font-size: 12px;")
+            self._status_lbl.setStyleSheet(f"color: {tok.warning}; font-size: 12px;")
             self._status_lbl.setText(info.error)
             self._notes_box.setPlainText(info.release_notes or "")
             return
 
         if info.has_update:
-            self._status_lbl.setStyleSheet("color: #5CE1A6; font-size: 12px; font-weight: 600;")
+            self._status_lbl.setStyleSheet(f"color: {tok.accent}; font-size: 12px; font-weight: 600;")
             self._status_lbl.setText(f"Nueva versión disponible: v{info.latest_version}")
             self._notes_box.setPlainText(info.release_notes or "Sin notas adicionales.")
             can_install = bool(info.exe_url) if getattr(sys, "frozen", False) else bool(info.zip_url)
             self._install_btn.setEnabled(can_install)
         else:
-            self._status_lbl.setStyleSheet("color: #5CE1A6; font-size: 12px;")
+            self._status_lbl.setStyleSheet(f"color: {tok.success}; font-size: 12px;")
             self._status_lbl.setText(f"Ya tienes la última versión (v{info.latest_version}).")
             self._notes_box.setPlainText(info.release_notes or "Todo está al día.")
 
     def _start_install(self) -> None:
         if not self._info or not self._info.has_update:
             return
+        tok = get_theme_manager().tokens
         self._install_btn.setEnabled(False)
         self._recheck_btn.setEnabled(False)
         self._close_btn.setEnabled(False)
         self._progress_bar.setRange(0, 0)
         self._progress_bar.show()
-        self._status_lbl.setStyleSheet("color: #5CE1A6; font-size: 12.5px; font-weight: 600;")
+        self._status_lbl.setStyleSheet(f"color: {tok.accent}; font-size: 12.5px; font-weight: 600;")
         self._status_lbl.setText("Iniciando descarga...")
         info = self._info
 
@@ -210,7 +184,8 @@ class UpdateDialog(QDialog):
         threading.Thread(target=worker, daemon=True).start()
 
     def _on_progress(self, msg: str) -> None:
-        self._status_lbl.setStyleSheet("color: #5CE1A6; font-size: 12.5px; font-weight: 600;")
+        tok = get_theme_manager().tokens
+        self._status_lbl.setStyleSheet(f"color: {tok.accent}; font-size: 12.5px; font-weight: 600;")
         self._status_lbl.setText(msg)
 
     def _on_percent(self, pct: int) -> None:
@@ -224,17 +199,18 @@ class UpdateDialog(QDialog):
         self._progress_bar.setValue(min(100, max(0, pct)))
 
     def _on_install_done(self, ok: bool, msg: str) -> None:
+        tok = get_theme_manager().tokens
         if ok:
             self._progress_bar.setRange(0, 100)
             self._progress_bar.setValue(100)
             self._progress_bar.show()
-            self._status_lbl.setStyleSheet("color: #5CE1A6; font-size: 12.5px; font-weight: 600;")
+            self._status_lbl.setStyleSheet(f"color: {tok.success}; font-size: 12.5px; font-weight: 600;")
             self._status_lbl.setText(msg)
             relaunch_app(self._project_root)
             QTimer.singleShot(900, self._finish_and_restart)
         else:
             self._progress_bar.hide()
-            self._status_lbl.setStyleSheet("color: #FF6B6B; font-size: 12.5px;")
+            self._status_lbl.setStyleSheet(f"color: {tok.error}; font-size: 12.5px;")
             self._status_lbl.setText(msg)
             self._recheck_btn.setEnabled(True)
             self._install_btn.setEnabled(True)

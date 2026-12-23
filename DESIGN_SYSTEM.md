@@ -1,0 +1,79 @@
+# BentoBar — Sistema de Diseño (Sakura Edition)
+
+Identidad visual: **Sakura nocturna** (*Ma* / minimalismo japonés contemporáneo para Windows 11).
+
+## 1. Principios de diseño
+- **Equilibrio y calma visual**: superficies oscuras en índigo nocturno con el rosa Sakura reservado como acento focal (controles principales, progreso, línea activa de letra, indicadores).
+- **Legibilidad primero**: contraste mínimo WCAG AA en textos y botones; variante de acento más oscura (`#A33270`) en modo claro para asegurar lectura nítida.
+- **Movimiento con propósito**: transiciones suaves objetivo 60 FPS (`16.67 ms`), pétalos Sakura aislados (máximo 2–4 por transición, `< 1000 ms`, click-through, 0% CPU en reposo) y respeto por *Movimiento reducido* de Windows.
+
+## 2. Paleta y Design Tokens (`src/theme.py`)
+
+### Colores de marca
+| Token | Hex | Uso |
+|---|---|---|
+| `SakuraPink` | `#F69BCC` | Acento principal en tema oscuro |
+| `SakuraLight` | `#FFC4DF` | Hover de acento |
+| `SakuraPressed` | `#E680B5` | Estado presionado |
+| `MidnightIndigo` | `#190537` | Texto sobre acento oscuro / texto primario claro |
+| `Lavender` | `#9575AD` | Pistas de progreso, scrollbars y detalles sutiles |
+| `LavenderLight` | `#C9A9E3` | Resaltado lavanda |
+| `WarmIvory` | `#FFF0DE` | Texto principal en tema oscuro |
+
+### Tema oscuro (`SakuraDark`, predeterminado)
+| Token | Hex |
+|---|---|
+| `background` | `#100D19` |
+| `surface` | `#191321` |
+| `surface_elevated` | `#21162F` |
+| `surface_hover` | `#32213F` |
+| `surface_pressed` | `#40294F` |
+| `surface_selected` | `#49345F` |
+| `border` / `border_subtle` | `#45334F` / `#30233B` |
+| `accent` / `text_on_accent` | `#F69BCC` / `#190537` |
+| `text_primary` / `text_secondary` / `text_muted` | `#FFF0DE` / `#C7B6D2` / `#AA96B7` |
+| `success` / `warning` / `error` / `information` | `#91D6B1` / `#F4CC88` / `#FF929F` / `#AABCF5` |
+
+### Tema claro (`SakuraLight`)
+| Token | Hex |
+|---|---|
+| `background` / `surface` / `surface_elevated` | `#FAF7FB` / `#FFFFFF` / `#F7EFF8` |
+| `surface_hover` / `surface_pressed` / `surface_selected` | `#F3E5F0` / `#EBD8E9` / `#F6DCEB` |
+| `border` / `border_subtle` | `#E6D9E8` / `#F0E7F1` |
+| `accent` / `accent_hover` / `accent_pressed` | `#A33270` / `#8C285D` / `#75234E` |
+| `text_primary` / `text_secondary` / `text_muted` | `#190537` / `#584663` / `#74617D` |
+| `text_on_accent` | `#FFFFFF` |
+
+Modos soportados en tiempo real (sin reiniciar): **Sakura Dark**, **Sakura Light** y **Seguir configuración de Windows**. También respeta automáticamente *Alto contraste* de Windows.
+
+## 3. Tipografía
+Cadena de fuentes en `src/theme.py`:
+`Segoe UI Variable Text`, `Segoe UI`, `Yu Gothic UI`, `Meiryo`, `Noto Sans JP`.
+
+Soporte completo para español, Kanji, Hiragana, Katakana, Hangul, Romaji y Unicode.
+
+## 4. Espaciado y geometría
+- Escala de espaciado (`SPACING`): `4, 8, 12, 16, 20, 24, 32, 40`.
+- Radios (`RADII`): `btn_sm: 8`, `control: 12`, `card: 16`, `panel: 20`, `floating: 24`.
+- Barra principal: forma de cápsula con borde `1 px` de bajo contraste y `corner_radius` configurable (`12–28 px`).
+
+## 5. Recursos de marca (`assets/branding/`)
+| Archivo | Uso |
+|---|---|
+| `BentoBar.ico` | Icono multi-resolución (16, 20, 24, 32, 40, 48, 64, 128, 256 px) para EXE, bandeja, diálogos e instalador |
+| `Icon.png` | Fuente maestra de alta resolución (`1254×1254` RGBA) |
+| `Logo.png` | Logotipo para fondos claros |
+| `Logo_dark.png` | Variante con texto marfil (`#FFF0DE`) para fondos oscuros, conservando la flor rosa intacta |
+| `Banner.png` | Banner oficial `3:1` (`2172×724`) para *Acerca de* y `README.md` |
+| `check_dark.png` / `check_light.png` | Checkmarks de alto contraste para casillas `QCheckBox` |
+
+Regenerar iconos y variantes ejecutando:
+```powershell
+.\.venv\Scripts\python.exe scripts\generate_icon.py
+```
+
+## 6. Arquitectura de componentes visuales
+- `src/theme.py`: `ThemeTokens`, `ThemeManager`, validación WCAG AA, preferencias de Windows 11 y `build_dialog_qss`.
+- `src/utils/resources.py`: caché de iconos/pixmaps y atributos DWM nativos de Windows 11 (modo oscuro, esquinas redondeadas, Mica opcional).
+- `src/ui/widgets.py`: `SakuraEmblemWidget` (flor de 5 pétalos con ecualizador de 3 barras), `SakuraPetalOverlay`, `RoundedCoverLabel` (placeholder Sakura), `NotchProgressBar`, `NusaIconButton`, `PageDotDockWidget`, `UpdateBannerWidget`.
+- `src/ui/settings_window.py`: ventana de Configuración & Acerca de con 9 secciones funcionales y vista previa en vivo.

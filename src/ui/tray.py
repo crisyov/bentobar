@@ -4,44 +4,24 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PySide6.QtCore import QPointF, Qt, Signal
-from PySide6.QtGui import QAction, QActionGroup, QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtCore import Signal
+from PySide6.QtGui import QAction, QActionGroup, QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
 from src import __version__
+from src.utils.resources import get_app_icon
 
 
 def _create_tray_icon() -> QIcon:
-    """Render a crisp dark rounded-pill music icon for the Windows tray."""
-    pm = QPixmap(64, 64)
-    pm.fill(Qt.GlobalColor.transparent)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-
-    p.setPen(QPen(QColor(255, 255, 255, 45), 2.0))
-    p.setBrush(QColor("#0B0B10"))
-    p.drawRoundedRect(4, 4, 56, 56, 16, 16)
-
-    note_color = QColor("#5CE1A6")
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(note_color)
-    p.drawEllipse(QPointF(23, 43), 5.5, 4.2)
-    p.drawEllipse(QPointF(41, 39), 5.5, 4.2)
-
-    pen = QPen(note_color, 3.6)
-    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-    p.setPen(pen)
-    p.drawLine(QPointF(27.5, 43), QPointF(27.5, 20))
-    p.drawLine(QPointF(45.5, 39), QPointF(45.5, 16))
-    p.drawLine(QPointF(27.5, 20), QPointF(45.5, 16))
-    p.end()
-    return QIcon(pm)
+    """Return the official multi-resolution BentoBar Sakura Edition tray icon."""
+    return get_app_icon()
 
 
 class NusaTrayIcon(QSystemTrayIcon):
-    """System tray icon with quick actions, source selector, and clock/monitor options."""
+    """System tray icon with quick actions, theme/source selectors, and Settings/About."""
 
     toggle_visible_requested = Signal()
+    play_pause_requested = Signal()
     detect_now_requested = Signal()
     pin_toggled = Signal(bool)
     floating_lyrics_requested = Signal()
@@ -57,10 +37,13 @@ class NusaTrayIcon(QSystemTrayIcon):
     audio_dialog_requested = Signal()
     source_mode_changed = Signal(str)
     clock_format_changed = Signal(bool)
+    theme_mode_changed = Signal(str)
     notch_scale_changed = Signal(str)
     monitor_changed = Signal(int)
     autostart_toggled = Signal(bool)
     adb_dialog_requested = Signal()
+    settings_requested = Signal()
+    about_requested = Signal()
     check_updates_requested = Signal()
     quit_requested = Signal()
 
@@ -78,10 +61,11 @@ class NusaTrayIcon(QSystemTrayIcon):
         autostart_enabled: bool = False,
         phone_audio_mode: str = "usb",
         notch_scale: str = "auto",
+        theme_mode: str = "SakuraDark",
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(_create_tray_icon(), parent)
-        self.setToolTip(f"BentoBar v{__version__} — Reloj, Música, Letras y Notificaciones")
+        self.setToolTip(f"BentoBar v{__version__} — Sakura Edition")
         self._build_menu(
             clock_24h,
             source_mode,
@@ -95,6 +79,7 @@ class NusaTrayIcon(QSystemTrayIcon):
             autostart_enabled,
             phone_audio_mode,
             notch_scale,
+            theme_mode,
         )
         self.activated.connect(self._on_activated)
 
@@ -112,12 +97,17 @@ class NusaTrayIcon(QSystemTrayIcon):
         autostart_enabled: bool,
         phone_audio_mode: str,
         notch_scale: str,
+        theme_mode: str,
     ) -> None:
         menu = QMenu()
 
         show_act = QAction("Mostrar / Ocultar BentoBar", menu)
         show_act.triggered.connect(self.toggle_visible_requested.emit)
         menu.addAction(show_act)
+
+        pp_act = QAction("Reproducir / Pausar", menu)
+        pp_act.triggered.connect(self.play_pause_requested.emit)
+        menu.addAction(pp_act)
 
         float_act = QAction("Abrir / Cerrar letra flotante", menu)
         float_act.triggered.connect(self.floating_lyrics_requested.emit)
@@ -253,6 +243,24 @@ class NusaTrayIcon(QSystemTrayIcon):
         clk_menu.addAction(act_12)
         clk_menu.addAction(act_24)
 
+        # Theme submenu
+        theme_menu = menu.addMenu("Tema Sakura")
+        theme_group = QActionGroup(theme_menu)
+        theme_group.setExclusive(True)
+        self._theme_actions: dict[str, QAction] = {}
+        for key, label in [
+            ("SakuraDark", "Sakura Dark (Oscuro)"),
+            ("SakuraLight", "Sakura Light (Claro)"),
+            ("System", "Seguir Windows"),
+        ]:
+            act = QAction(label, theme_menu)
+            act.setCheckable(True)
+            act.setChecked(theme_mode == key)
+            act.triggered.connect(lambda checked, k=key: self.theme_mode_changed.emit(k))
+            theme_group.addAction(act)
+            theme_menu.addAction(act)
+            self._theme_actions[key] = act
+
         # Notch size submenu
         size_menu = menu.addMenu("Tamaño del notch")
         size_group = QActionGroup(size_menu)
@@ -294,6 +302,14 @@ class NusaTrayIcon(QSystemTrayIcon):
         self._autostart_act.toggled.connect(self.autostart_toggled.emit)
         menu.addAction(self._autostart_act)
 
+        cfg_act = QAction("Configuración...", menu)
+        cfg_act.triggered.connect(self.settings_requested.emit)
+        menu.addAction(cfg_act)
+
+        about_act = QAction("Acerca de BentoBar...", menu)
+        about_act.triggered.connect(self.about_requested.emit)
+        menu.addAction(about_act)
+
         upd_act = QAction(f"Buscar actualizaciones (v{__version__})...", menu)
         upd_act.triggered.connect(self.check_updates_requested.emit)
         menu.addAction(upd_act)
@@ -331,6 +347,17 @@ class NusaTrayIcon(QSystemTrayIcon):
             act.blockSignals(True)
             act.setChecked(key == mode)
             act.blockSignals(False)
+
+    def set_theme_mode_checked(self, mode: str) -> None:
+        for key, act in self._theme_actions.items():
+            act.blockSignals(True)
+            act.setChecked(key == mode)
+            act.blockSignals(False)
+
+    def set_capture_notifications_checked(self, checked: bool) -> None:
+        self._cap_act.blockSignals(True)
+        self._cap_act.setChecked(checked)
+        self._cap_act.blockSignals(False)
 
     def _on_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
         if reason in (

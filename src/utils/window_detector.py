@@ -247,6 +247,43 @@ def is_browser_behind_notch_hwnd(notch_hwnd: int, own_pid: Optional[int] = None)
     return hwnd != 0
 
 
+def is_fullscreen_app_active(
+    monitor_rect: tuple[int, int, int, int], own_hwnd: int = 0
+) -> bool:
+    """Return True if a fullscreen game/video/presentation covers the given monitor (no hooks)."""
+    if not _ensure_win32_apis():
+        return False
+    try:
+        # 1. Documented Windows shell notification state (QUNS_BUSY=2, D3D_FULL_SCREEN=3, PRESENTATION=4)
+        state = ctypes.c_int(0)
+        hr = ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state))
+        if hr == 0 and state.value in (2, 3, 4):
+            return True
+
+        # 2. Foreground window physically matching monitor bounds (e.g., borderless fullscreen video/browser)
+        fg = _USER32.GetForegroundWindow()
+        if not fg or int(fg) == int(own_hwnd):
+            return False
+        cls_buf = ctypes.create_unicode_buffer(64)
+        _USER32.GetClassNameW(fg, cls_buf, 64)
+        if cls_buf.value in ("Shell_TrayWnd", "Progman", "WorkerW", "SecondaryTrayWnd"):
+            return False
+
+        rect = wintypes.RECT()
+        if not _USER32.GetWindowRect(fg, ctypes.byref(rect)):
+            return False
+        ml, mt, mr, mb = monitor_rect
+        tol = 4
+        return (
+            rect.left <= ml + tol
+            and rect.top <= mt + tol
+            and rect.right >= mr - tol
+            and rect.bottom >= mb - tol
+        )
+    except Exception:
+        return False
+
+
 class TabOverlapWatcher(QObject):
     """Background UIA watcher checking whether an actual tab sits behind the collapsed notch."""
 

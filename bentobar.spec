@@ -37,10 +37,19 @@ hiddenimports += collect_submodules("pycaw")
 hiddenimports += collect_submodules("comtypes")
 hiddenimports += ["pyaudiowpatch", "httpx", "numpy", "PIL"]
 
-# Bundle app icon and scrcpy audio server
-icon_file = ROOT / "assets" / "icon.ico"
-if icon_file.exists():
-    datas.append((str(icon_file), "assets"))
+# Bundle branding assets, app icon, scrcpy audio server, and media helper dex
+branding_dir = ROOT / "assets" / "branding"
+if branding_dir.exists():
+    for fname in ("Icon.png", "Logo.png", "Logo_dark.png", "Banner.png", "BentoBar.ico", "check_dark.png", "check_light.png"):
+        fpath = branding_dir / fname
+        if fpath.exists():
+            datas.append((str(fpath), "assets/branding"))
+
+icon_file = branding_dir / "BentoBar.ico"
+if not icon_file.exists():
+    icon_file = ROOT / "assets" / "icon.ico"
+if (ROOT / "assets" / "icon.ico").exists():
+    datas.append((str(ROOT / "assets" / "icon.ico"), "assets"))
 scrcpy_srv = ROOT / "assets" / "scrcpy-server-v5.1"
 if scrcpy_srv.exists():
     datas.append((str(scrcpy_srv), "assets"))

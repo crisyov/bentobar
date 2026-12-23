@@ -16,8 +16,10 @@ from PySide6.QtWidgets import (
 )
 
 from src.models import LyricsData, TrackInfo
+from src.theme import get_theme_manager, qcolor_alpha, rgba_css
 from src.ui.lyrics_widget import SyncedLyricsWidget
 from src.ui.widgets import NusaIconButton
+from src.utils.resources import get_app_icon
 
 
 class FloatingLyricsWindow(QWidget):
@@ -60,6 +62,7 @@ class FloatingLyricsWindow(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self.setMinimumSize(280, 130)
+        self.setWindowIcon(get_app_icon())
         self.setMouseTracking(True)
 
         w = max(280, w)
@@ -91,27 +94,16 @@ class FloatingLyricsWindow(QWidget):
         tl.setSpacing(6)
 
         self._title_lbl = QLabel("Letra flotante (arrastra para mover)", self._top_bar)
-        self._title_lbl.setStyleSheet(
-            "color: rgba(255,255,255,0.86); font-family: 'Segoe UI'; font-size: 11.5px; font-weight: 600;"
-        )
         tl.addWidget(self._title_lbl, 1)
 
-        op_lbl = QLabel("Opacidad", self._top_bar)
-        op_lbl.setStyleSheet("color: rgba(255,255,255,0.58); font-size: 10.5px;")
-        tl.addWidget(op_lbl)
+        self._op_lbl = QLabel("Opacidad", self._top_bar)
+        tl.addWidget(self._op_lbl)
 
         self._op_slider = QSlider(Qt.Orientation.Horizontal, self._top_bar)
         self._op_slider.setRange(15, 90)
         self._op_slider.setFixedWidth(64)
         self._op_slider.setValue(int(self._bg_opacity * 100))
         self._op_slider.setToolTip("Ajustar transparencia")
-        self._op_slider.setStyleSheet(
-            """
-            QSlider::groove:horizontal { height: 4px; background: rgba(255,255,255,0.2); border-radius: 2px; }
-            QSlider::sub-page:horizontal { background: #5CE1A6; border-radius: 2px; }
-            QSlider::handle:horizontal { background: #FFFFFF; width: 10px; height: 10px; margin: -3px 0; border-radius: 5px; }
-            """
-        )
         self._op_slider.valueChanged.connect(self._on_opacity_changed)
         tl.addWidget(self._op_slider)
 
@@ -138,7 +130,25 @@ class FloatingLyricsWindow(QWidget):
         self._lyrics_widget.romanize_toggled.connect(self.romanize_toggled.emit)
         root.addWidget(self._lyrics_widget, 1)
 
+        self.applyTheme()
+        get_theme_manager().theme_changed.connect(self.applyTheme)
         self._set_controls_visible(False)
+
+    def applyTheme(self, _tokens=None) -> None:
+        tok = get_theme_manager().tokens
+        self._title_lbl.setStyleSheet(
+            f"color: {tok.text_primary}; font-family: 'Segoe UI Variable Text', 'Segoe UI'; font-size: 11.5px; font-weight: 600;"
+        )
+        self._op_lbl.setStyleSheet(f"color: {tok.text_secondary}; font-size: 10.5px;")
+        self._op_slider.setStyleSheet(
+            f"""
+            QSlider::groove:horizontal {{ height: 4px; background: {rgba_css(tok.lavender, 0.35)}; border-radius: 2px; }}
+            QSlider::sub-page:horizontal {{ background: {tok.accent}; border-radius: 2px; }}
+            QSlider::handle:horizontal {{ background: {tok.accent}; width: 10px; height: 10px; margin: -3px 0; border-radius: 5px; }}
+            """
+        )
+        self._lyrics_widget._canvas.setShadowEnabled(tok.is_dark)
+        self.update()
 
     def setTrack(self, track: TrackInfo) -> None:
         if track.title:
@@ -247,22 +257,21 @@ class FloatingLyricsWindow(QWidget):
         path = QPainterPath()
         path.addRoundedRect(rect, 18.0, 18.0)
 
-        alpha = int(255 * self._bg_opacity)
+        tok = get_theme_manager().tokens
+        alpha = self._bg_opacity
         if self._hovered:
-            alpha = min(235, alpha + 35)
+            alpha = min(0.94, alpha + 0.14)
 
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(8, 8, 12, alpha))
+        painter.setBrush(qcolor_alpha(tok.background, alpha))
         painter.drawPath(path)
 
-        border_alpha = 55 if self._hovered else 18
-        painter.setPen(QPen(QColor(255, 255, 255, border_alpha), 1.0))
+        painter.setPen(QPen(qcolor_alpha(tok.border if self._hovered else tok.border_subtle, 0.85 if self._hovered else 0.40), 1.0))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawPath(path)
 
         if self._hovered:
-            # Subtle bottom-right resize corner indicator
-            pen = QPen(QColor(255, 255, 255, 110), 1.5)
+            pen = QPen(qcolor_alpha(tok.accent, 0.72), 1.5)
             pen.setCapStyle(Qt.PenCapStyle.RoundCap)
             painter.setPen(pen)
             w, h = self.width(), self.height()

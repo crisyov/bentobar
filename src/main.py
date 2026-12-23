@@ -10,7 +10,7 @@ import threading
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QApplication
 
-from src.config import load_config, save_config
+from src.config import AppConfig, load_config, save_config
 from src.media_controller import MediaController
 from src.models import (
     LyricLine,
@@ -25,13 +25,16 @@ from src.sources.win_notifications import (
     WindowsNotificationMonitor,
     open_windows_dnd_settings,
 )
+from src.theme import get_theme_manager
 from src.ui.adb_dialog import AdbConnectDialog
 from src.ui.audio_bridge_dialog import PhoneAudioDialog
 from src.ui.floating_lyrics import FloatingLyricsWindow
 from src.ui.notch_window import NotchState, NusaNotchWindow
+from src.ui.settings_window import SettingsWindow
 from src.ui.tray import NusaTrayIcon
 from src.ui.update_dialog import UpdateDialog
 from src.utils.autostart import is_autostart_enabled, set_autostart_enabled
+from src.utils.resources import get_app_icon, verify_branding_assets
 from src.utils.updater import check_for_updates, download_and_apply_update, relaunch_app
 
 
@@ -72,6 +75,9 @@ def _run_self_check(out_file: str = "") -> int:
     uia.uninit_com()
     uninit_thread_uia()
 
+    brand_status = verify_branding_assets()
+    brand_ok = all(brand_status.values())
+
     ok = (
         ("yoru" in jp)
         and (kr.lower() == "yeongwonhi")
@@ -81,10 +87,12 @@ def _run_self_check(out_file: str = "") -> int:
         and bt_ok
         and uia_ok
         and tab_uia_ok
+        and brand_ok
     )
     report = (
         f"SELF_CHECK_OK={ok}\nJP={jp}\nKR={kr}\nADB={adb_path}\n"
-        f"MEDIA_DEX={media_dex}\nSCRCPY_SRV={scrcpy_srv}\nBT_WINRT={bt_ok}\nUIA={uia_ok}\nTAB_UIA={tab_uia_ok}\n"
+        f"MEDIA_DEX={media_dex}\nSCRCPY_SRV={scrcpy_srv}\nBT_WINRT={bt_ok}\nUIA={uia_ok}\n"
+        f"TAB_UIA={tab_uia_ok}\nBRAND_OK={brand_ok}\nBRAND={brand_status}\n"
     )
     if out_file:
         Path(out_file).write_text(report, encoding="utf-8")
@@ -118,8 +126,17 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName("BentoBar")
+    app.setWindowIcon(get_app_icon())
 
     cfg = load_config()
+    get_theme_manager().configure(
+        mode=cfg.theme_mode,
+        accent_override=cfg.accent_color,
+        opacity=cfg.bar_opacity,
+        corner_radius=cfg.corner_radius,
+        transparency_enabled=cfg.enable_transparency,
+        emit=False,
+    )
     notch = NusaNotchWindow(
         clock_24h=cfg.clock_24h,
         monitor_index=cfg.monitor_index,
@@ -132,6 +149,7 @@ def main() -> int:
         notch_scale=cfg.notch_scale,
     )
     notch.set_source_mode(cfg.source_mode)
+    notch.apply_app_config(cfg)
 
     floating_lyrics = FloatingLyricsWindow(
         x=cfg.floating_lyrics_x,
@@ -168,6 +186,7 @@ def main() -> int:
         autostart_enabled=is_autostart_enabled(),
         phone_audio_mode=cfg.phone_audio_mode,
         notch_scale=cfg.notch_scale,
+        theme_mode=cfg.theme_mode,
     )
 
     # Wire media controller -> notch & floating lyrics
@@ -460,6 +479,47 @@ def main() -> int:
             daemon=True,
         ).start()
 
+    def on_theme_mode_changed(mode: str) -> None:
+        cfg.theme_mode = mode
+        get_theme_manager().configure(mode=mode, emit=True)
+        tray.set_theme_mode_checked(mode)
+        save_config(cfg)
+
+    def on_settings_changed(updated_cfg: AppConfig) -> None:
+        notch.apply_app_config(updated_cfg)
+        notch.set_source_mode(updated_cfg.source_mode)
+        controller.set_source_mode(updated_cfg.source_mode)
+        phone_audio.set_mode(updated_cfg.phone_audio_mode)
+        notif_monitor.set_clock_24h(updated_cfg.clock_24h)
+        notif_monitor.set_enabled(updated_cfg.capture_notifications)
+        notif_monitor.set_suppress_windows_toasts(updated_cfg.suppress_windows_toasts)
+        floating_lyrics.setRomanizeEnabled(updated_cfg.romanize_lyrics)
+        floating_lyrics._lyrics_widget.setDisplayMode(updated_cfg.lyrics_display_mode)
+        tray.set_pinned_checked(updated_cfg.pinned)
+        tray.set_suppress_toasts_checked(updated_cfg.suppress_windows_toasts)
+        tray.set_capture_notifications_checked(updated_cfg.capture_notifications)
+        tray.set_romanize_checked(updated_cfg.romanize_lyrics)
+        tray.set_phone_audio_mode_checked(updated_cfg.phone_audio_mode)
+        tray.set_notch_scale_checked(updated_cfg.notch_scale)
+        tray.set_theme_mode_checked(updated_cfg.theme_mode)
+        save_config(updated_cfg)
+
+    settings_win_holder: dict[str, Optional[SettingsWindow]] = {"win": None}
+
+    def open_settings_window(section: str = "general") -> None:
+        win = settings_win_holder["win"]
+        if win is None:
+            win = SettingsWindow(cfg, autostart_enabled=is_autostart_enabled())
+            win.config_changed.connect(on_settings_changed)
+            win.autostart_toggled.connect(on_autostart_toggled)
+            win.open_audio_dialog_requested.connect(open_audio_dialog)
+            win.open_adb_dialog_requested.connect(open_adb_dialog)
+            win.open_floating_lyrics_requested.connect(toggle_floating_lyrics)
+            win.open_dnd_requested.connect(open_windows_dnd_settings)
+            win.check_updates_requested.connect(lambda: open_update_dialog(auto_start=False))
+            settings_win_holder["win"] = win
+        win.open_section(section)
+
     notch.pin_changed.connect(on_pin_changed)
     notch.lyrics_offset_changed.connect(on_offset_changed)
     notch.romanize_toggled.connect(on_romanize_toggled)
@@ -469,6 +529,7 @@ def main() -> int:
     notch.update_notification_clicked.connect(start_in_notch_update)
     notch.update_now_requested.connect(start_in_notch_update)
     notch.audio_bridge_requested.connect(open_audio_dialog)
+    notch.settings_requested.connect(lambda: open_settings_window("appearance"))
 
     floating_lyrics.offset_changed.connect(on_offset_changed)
     floating_lyrics.romanize_toggled.connect(on_romanize_toggled)
@@ -482,6 +543,7 @@ def main() -> int:
         notch.open_volume_mixer()
 
     tray.toggle_visible_requested.connect(toggle_visible)
+    tray.play_pause_requested.connect(lambda: controller.send_playback_command("play_pause"))
     tray.floating_lyrics_requested.connect(toggle_floating_lyrics)
     tray.volume_mixer_requested.connect(open_volume_mixer)
     tray.romanize_toggled.connect(on_romanize_toggled)
@@ -497,13 +559,18 @@ def main() -> int:
     tray.audio_dialog_requested.connect(open_audio_dialog)
     tray.source_mode_changed.connect(on_source_mode_changed)
     tray.clock_format_changed.connect(on_clock_changed)
+    tray.theme_mode_changed.connect(on_theme_mode_changed)
     tray.notch_scale_changed.connect(on_notch_scale_changed)
     tray.monitor_changed.connect(on_monitor_changed)
     tray.adb_dialog_requested.connect(open_adb_dialog)
+    tray.settings_requested.connect(lambda: open_settings_window("general"))
+    tray.about_requested.connect(lambda: open_settings_window("about"))
     tray.autostart_toggled.connect(on_autostart_toggled)
     tray.check_updates_requested.connect(lambda: open_update_dialog(auto_start=False))
     tray.quit_requested.connect(shutdown)
 
+    if cfg.start_minimized and not args.smoke_test:
+        notch._apply_state_immediate(NotchState.HIDDEN_STUB)
     notch.show()
     tray.show()
 

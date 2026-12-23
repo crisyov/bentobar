@@ -12,10 +12,11 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWi
 from src.lyrics.lrc_parser import find_active_line_index
 from src.lyrics.romanizer import romanize_line
 from src.models import LyricsData
+from src.theme import FONT_CSS_STACK, get_theme_manager, make_font, qcolor_alpha, rgba_css
 
 
 class _SyncedLyricsCanvas(QWidget):
-    """Custom-painted smooth-scrolling synced lyrics area with top/bottom fade masks."""
+    """Custom-painted smooth-scrolling synced lyrics area with Sakura theming and idle timer stop."""
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -31,18 +32,24 @@ class _SyncedLyricsCanvas(QWidget):
         self._line_rects: list[tuple[float, float, str, float, str, float]] = []
         self._total_height = 0.0
 
-        self._active_font = QFont("Segoe UI", 14, QFont.Weight.Bold)
-        self._inactive_font = QFont("Segoe UI", 11, QFont.Weight.Medium)
-        self._plain_font = QFont("Segoe UI", 11, QFont.Weight.Normal)
-        self._sub_font = QFont("Segoe UI", 9, QFont.Weight.Normal)
+        self._active_font = make_font(15.0, QFont.Weight.DemiBold)
+        self._inactive_font = make_font(11.5, QFont.Weight.Medium)
+        self._plain_font = make_font(11.5, QFont.Weight.Normal)
+        self._sub_font = make_font(10.5, QFont.Weight.Normal)
         self._romanize_enabled = True
+        self._display_mode = "both"  # "both" | "original" | "romaji"
+        self._align_mode = Qt.AlignmentFlag.AlignHCenter
         self._shadow_enabled = False
         self._fade_edges = True
 
         self._anim_timer = QTimer(self)
         self._anim_timer.setInterval(16)
         self._anim_timer.timeout.connect(self._tick_scroll)
-        self._anim_timer.start()
+
+    def _ensure_scroll_anim(self) -> None:
+        if abs(self._target_scroll_y - self._scroll_y) > 0.3:
+            if not self._anim_timer.isActive():
+                self._anim_timer.start()
 
     def setShadowEnabled(self, enabled: bool) -> None:
         self._shadow_enabled = enabled
@@ -52,20 +59,45 @@ class _SyncedLyricsCanvas(QWidget):
         self._fade_edges = enabled
         self.update()
 
+    def setAlignmentMode(self, alignment: str) -> None:
+        self._align_mode = (
+            Qt.AlignmentFlag.AlignLeft
+            if (alignment or "").strip().lower() == "left"
+            else Qt.AlignmentFlag.AlignHCenter
+        )
+        self._relayout_lines()
+        self.update()
+
+    def setDisplayMode(self, mode: str) -> None:
+        clean = (mode or "both").strip().lower()
+        if clean not in ("both", "original", "romaji"):
+            clean = "both"
+        if clean != self._display_mode:
+            self._display_mode = clean
+            self._romanize_enabled = clean != "original"
+            self._relayout_lines()
+            if time.monotonic() > self._manual_scroll_until:
+                self._center_on_active()
+            self._ensure_scroll_anim()
+            self.update()
+
     def setFontSizes(self, active_pt: int, inactive_pt: int) -> None:
-        self._active_font = QFont("Segoe UI", active_pt, QFont.Weight.Bold)
-        self._inactive_font = QFont("Segoe UI", inactive_pt, QFont.Weight.Medium)
-        self._plain_font = QFont("Segoe UI", inactive_pt, QFont.Weight.Normal)
-        self._sub_font = QFont("Segoe UI", max(8, inactive_pt - 2), QFont.Weight.Normal)
+        self._active_font = make_font(float(active_pt), QFont.Weight.DemiBold)
+        self._inactive_font = make_font(float(inactive_pt), QFont.Weight.Medium)
+        self._plain_font = make_font(float(inactive_pt), QFont.Weight.Normal)
+        self._sub_font = make_font(max(9.0, float(active_pt) - 3.5), QFont.Weight.Normal)
         self._relayout_lines()
         self.update()
 
     def setRomanizeEnabled(self, enabled: bool) -> None:
-        if enabled != self._romanize_enabled:
+        new_mode = "both" if enabled else "original"
+        if enabled != self._romanize_enabled or new_mode != self._display_mode:
             self._romanize_enabled = enabled
+            self._display_mode = new_mode
             self._relayout_lines()
             if time.monotonic() > self._manual_scroll_until:
                 self._center_on_active()
+            self._ensure_scroll_anim()
             self.update()
 
     def setLyrics(self, lyrics: Optional[LyricsData]) -> None:
@@ -74,6 +106,7 @@ class _SyncedLyricsCanvas(QWidget):
         self._scroll_y = 0.0
         self._target_scroll_y = 0.0
         self._manual_scroll_until = 0.0
+        self._anim_timer.stop()
         self._relayout_lines()
         self.update()
 
@@ -90,6 +123,7 @@ class _SyncedLyricsCanvas(QWidget):
             self._active_idx = idx
             if time.monotonic() > self._manual_scroll_until:
                 self._center_on_active()
+                self._ensure_scroll_anim()
             self.update()
 
     def resizeEvent(self, event) -> None:
@@ -97,6 +131,7 @@ class _SyncedLyricsCanvas(QWidget):
         self._relayout_lines()
         if time.monotonic() > self._manual_scroll_until:
             self._center_on_active()
+            self._ensure_scroll_anim()
 
     def wheelEvent(self, event: QWheelEvent) -> None:
         delta = event.angleDelta().y()
@@ -104,6 +139,7 @@ class _SyncedLyricsCanvas(QWidget):
             self._manual_scroll_until = time.monotonic() + 4.0
             max_scroll = max(0.0, self._total_height - self.height() * 0.65)
             self._target_scroll_y = max(-self.height() * 0.25, min(max_scroll, self._target_scroll_y - delta * 0.45))
+            self._ensure_scroll_anim()
             self.update()
         event.accept()
 
@@ -117,27 +153,29 @@ class _SyncedLyricsCanvas(QWidget):
             return
 
         fm_sub = QFontMetrics(self._sub_font)
+        align_flags = Qt.TextFlag.TextWordWrap | self._align_mode
 
         def append_entry(raw_text: str, primary_fm: QFontMetrics, base_pad: float, gap: float) -> float:
             nonlocal y
-            rom = romanize_line(raw_text) if self._romanize_enabled else ""
-            primary = rom if rom else raw_text
-            sub = raw_text if rom else ""
+            if self._display_mode == "original":
+                primary = raw_text
+                sub = ""
+            else:
+                rom = romanize_line(raw_text)
+                if self._display_mode == "romaji" and rom:
+                    primary = rom
+                    sub = ""
+                else:
+                    # Sakura spec: original Japanese/Korean on top, Romaji softly underneath
+                    primary = raw_text
+                    sub = rom
 
-            rect_p = primary_fm.boundingRect(
-                0, 0, w, 1000,
-                Qt.TextFlag.TextWordWrap | Qt.AlignmentFlag.AlignHCenter,
-                primary,
-            )
-            p_h = max(22.0, float(rect_p.height()) + base_pad)
+            rect_p = primary_fm.boundingRect(0, 0, w, 1000, align_flags, primary)
+            p_h = max(24.0, float(rect_p.height()) + base_pad)
             s_h = 0.0
             if sub:
-                rect_s = fm_sub.boundingRect(
-                    0, 0, w, 1000,
-                    Qt.TextFlag.TextWordWrap | Qt.AlignmentFlag.AlignHCenter,
-                    sub,
-                )
-                s_h = max(16.0, float(rect_s.height()) + 2.0)
+                rect_s = fm_sub.boundingRect(0, 0, w, 1000, align_flags, sub)
+                s_h = max(18.0, float(rect_s.height()) + 2.0)
 
             total_h = p_h + (s_h + 2.0 if s_h > 0 else 0.0)
             self._line_rects.append((y, total_h, primary, p_h, sub, s_h))
@@ -147,7 +185,7 @@ class _SyncedLyricsCanvas(QWidget):
         if self._lyrics.has_synced:
             fm = QFontMetrics(self._active_font)
             for line in self._lyrics.synced_lines:
-                append_entry(line.text, fm, 8.0, 6.0)
+                append_entry(line.text, fm, 8.0, 8.0)
         elif self._lyrics.has_plain:
             fm = QFontMetrics(self._plain_font)
             for raw in self._lyrics.plain_text.splitlines():
@@ -155,7 +193,7 @@ class _SyncedLyricsCanvas(QWidget):
                 if not txt:
                     y += 12.0
                     continue
-                append_entry(txt, fm, 4.0, 5.0)
+                append_entry(txt, fm, 4.0, 6.0)
 
         self._total_height = y + 24.0
 
@@ -168,23 +206,23 @@ class _SyncedLyricsCanvas(QWidget):
         self._target_scroll_y = max(0.0, line_y + line_h / 2.0 - center_offset)
 
     def _tick_scroll(self) -> None:
-        if time.monotonic() > self._manual_scroll_until and self._lyrics and self._lyrics.has_synced:
-            self._center_on_active()
         diff = self._target_scroll_y - self._scroll_y
         if abs(diff) > 0.3:
-            self._scroll_y += diff * 0.18
+            self._scroll_y += diff * 0.20
             self.update()
-        elif diff != 0.0:
+        else:
             self._scroll_y = self._target_scroll_y
+            self._anim_timer.stop()
             self.update()
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        tok = get_theme_manager().tokens
 
         if not self._lyrics:
             painter.setFont(self._inactive_font)
-            painter.setPen(QColor(175, 175, 185, 180))
+            painter.setPen(QColor(tok.text_muted))
             painter.drawText(
                 self.rect(),
                 Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
@@ -195,7 +233,7 @@ class _SyncedLyricsCanvas(QWidget):
         if not self._line_rects:
             msg = self._lyrics.status_message or "No se encontró letra para esta canción."
             painter.setFont(self._inactive_font)
-            painter.setPen(QColor(175, 175, 185, 185))
+            painter.setPen(QColor(tok.text_muted))
             painter.drawText(
                 self.rect().adjusted(24, 16, -24, -16),
                 Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
@@ -206,92 +244,66 @@ class _SyncedLyricsCanvas(QWidget):
         is_synced = self._lyrics.has_synced
         x_pad = 16
         w = self.width() - 2 * x_pad
+        draw_flags = self._align_mode | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextWordWrap
 
         for i, (line_y, line_h, primary_text, primary_h, sub_text, sub_h) in enumerate(self._line_rects):
             draw_y = line_y - self._scroll_y
             if draw_y + line_h < -10 or draw_y > self.height() + 10:
                 continue
 
-            # Compute soft fade near top & bottom edges
             center_y = draw_y + line_h / 2.0
             edge_alpha = 1.0
             if center_y < 26.0:
-                edge_alpha = max(0.15, center_y / 26.0)
+                edge_alpha = max(0.18, center_y / 26.0)
             elif center_y > self.height() - 26.0:
-                edge_alpha = max(0.15, (self.height() - center_y) / 26.0)
+                edge_alpha = max(0.18, (self.height() - center_y) / 26.0)
 
             if is_synced:
                 if i == self._active_idx:
                     painter.setFont(self._active_font)
-                    color = QColor(255, 255, 255, int(255 * edge_alpha))
-                    sub_alpha = int(175 * edge_alpha)
+                    color = qcolor_alpha(tok.accent, edge_alpha)
+                    sub_color = qcolor_alpha(tok.text_primary, 0.90 * edge_alpha)
                 elif i < self._active_idx:
                     painter.setFont(self._inactive_font)
-                    color = QColor(150, 150, 162, int(115 * edge_alpha))
-                    sub_alpha = int(80 * edge_alpha)
+                    color = qcolor_alpha(tok.text_muted, 0.56 * edge_alpha)
+                    sub_color = qcolor_alpha(tok.text_muted, 0.42 * edge_alpha)
                 else:
                     painter.setFont(self._inactive_font)
-                    color = QColor(200, 200, 210, int(155 * edge_alpha))
-                    sub_alpha = int(105 * edge_alpha)
+                    color = qcolor_alpha(tok.text_secondary, 0.78 * edge_alpha)
+                    sub_color = qcolor_alpha(tok.text_muted, 0.58 * edge_alpha)
             else:
                 painter.setFont(self._plain_font)
-                color = QColor(225, 225, 232, int(215 * edge_alpha))
-                sub_alpha = int(130 * edge_alpha)
+                color = qcolor_alpha(tok.text_primary, 0.88 * edge_alpha)
+                sub_color = qcolor_alpha(tok.text_secondary, 0.72 * edge_alpha)
 
             if self._shadow_enabled:
                 painter.setPen(QColor(0, 0, 0, int(190 * edge_alpha)))
-                painter.drawText(
-                    int(x_pad) + 1,
-                    int(draw_y) + 1,
-                    int(w),
-                    int(primary_h),
-                    Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextWordWrap,
-                    primary_text,
-                )
+                painter.drawText(int(x_pad) + 1, int(draw_y) + 1, int(w), int(primary_h), draw_flags, primary_text)
 
             painter.setPen(color)
-            painter.drawText(
-                int(x_pad),
-                int(draw_y),
-                int(w),
-                int(primary_h),
-                Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextWordWrap,
-                primary_text,
-            )
+            painter.drawText(int(x_pad), int(draw_y), int(w), int(primary_h), draw_flags, primary_text)
 
             if sub_text and sub_h > 0:
                 sub_y = draw_y + primary_h + 1.0
                 painter.setFont(self._sub_font)
                 if self._shadow_enabled:
                     painter.setPen(QColor(0, 0, 0, int(160 * edge_alpha)))
-                    painter.drawText(
-                        int(x_pad) + 1,
-                        int(sub_y) + 1,
-                        int(w),
-                        int(sub_h),
-                        Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextWordWrap,
-                        sub_text,
-                    )
-                painter.setPen(QColor(195, 195, 210, sub_alpha))
-                painter.drawText(
-                    int(x_pad),
-                    int(sub_y),
-                    int(w),
-                    int(sub_h),
-                    Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextWordWrap,
-                    sub_text,
-                )
+                    painter.drawText(int(x_pad) + 1, int(sub_y) + 1, int(w), int(sub_h), draw_flags, sub_text)
+                painter.setPen(sub_color)
+                painter.drawText(int(x_pad), int(sub_y), int(w), int(sub_h), draw_flags, sub_text)
 
         if self._fade_edges:
-            top_grad = QLinearGradient(0, 0, 0, 20)
-            top_grad.setColorAt(0.0, QColor(5, 5, 7, 230))
-            top_grad.setColorAt(1.0, QColor(5, 5, 7, 0))
-            painter.fillRect(0, 0, self.width(), 20, top_grad)
+            bg_top = qcolor_alpha(tok.background, 0.94)
+            bg_clear = qcolor_alpha(tok.background, 0.0)
+            top_grad = QLinearGradient(0, 0, 0, 22)
+            top_grad.setColorAt(0.0, bg_top)
+            top_grad.setColorAt(1.0, bg_clear)
+            painter.fillRect(0, 0, self.width(), 22, top_grad)
 
-            bot_grad = QLinearGradient(0, self.height() - 20, 0, self.height())
-            bot_grad.setColorAt(0.0, QColor(5, 5, 7, 0))
-            bot_grad.setColorAt(1.0, QColor(5, 5, 7, 230))
-            painter.fillRect(0, self.height() - 20, self.width(), 20, bot_grad)
+            bot_grad = QLinearGradient(0, self.height() - 22, 0, self.height())
+            bot_grad.setColorAt(0.0, bg_clear)
+            bot_grad.setColorAt(1.0, bg_top)
+            painter.fillRect(0, self.height() - 22, self.width(), 22, bot_grad)
 
 
 class SyncedLyricsWidget(QWidget):
@@ -326,41 +338,29 @@ class SyncedLyricsWidget(QWidget):
         fl.setSpacing(6)
 
         self._source_lbl = QLabel("LRCLIB", footer)
-        self._source_lbl.setStyleSheet("color: rgba(255,255,255,0.46); font-size: 11px;")
         fl.addWidget(self._source_lbl)
         fl.addStretch(1)
 
-        btn_style = (
-            "QPushButton { background: rgba(255,255,255,0.09); color: #D8D8E2; "
-            "border: none; border-radius: 7px; padding: 3px 8px; font-size: 11px; }"
-            "QPushButton:hover { background: rgba(255,255,255,0.18); color: #FFFFFF; }"
-            "QPushButton:checked { background: rgba(92,225,166,0.22); color: #5CE1A6; font-weight: 600; }"
-        )
         self._romaji_btn = QPushButton("Romaji", footer)
         self._romaji_btn.setCheckable(True)
         self._romaji_btn.setChecked(romanize_enabled)
         self._romaji_btn.setToolTip("Convertir Japonés (Kanji/Kana) y Coreano (Hangul) a Romaji")
-        self._romaji_btn.setStyleSheet(btn_style)
         self._romaji_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._romaji_btn.toggled.connect(self._on_romaji_toggled)
 
         self._minus_btn = QPushButton("-0.5s", footer)
-        self._minus_btn.setStyleSheet(btn_style)
         self._minus_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._minus_btn.clicked.connect(lambda: self._nudge(-0.5))
 
         self._offset_lbl = QLabel(self._format_offset(), footer)
-        self._offset_lbl.setStyleSheet("color: rgba(255,255,255,0.72); font-size: 11px; min-width: 48px;")
         self._offset_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         self._plus_btn = QPushButton("+0.5s", footer)
-        self._plus_btn.setStyleSheet(btn_style)
         self._plus_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._plus_btn.clicked.connect(lambda: self._nudge(0.5))
 
         self._detach_btn = QPushButton("Flotar ↗", footer)
         self._detach_btn.setToolTip("Desanclar letra a una ventana transparente movible")
-        self._detach_btn.setStyleSheet(btn_style)
         self._detach_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._detach_btn.clicked.connect(self.detach_requested.emit)
 
@@ -372,6 +372,36 @@ class SyncedLyricsWidget(QWidget):
 
         layout.addWidget(footer)
         self._canvas.setOffsetSeconds(self._offset_sec)
+        self.applyTheme()
+        get_theme_manager().theme_changed.connect(self.applyTheme)
+
+    def applyTheme(self, _tokens=None) -> None:
+        tok = get_theme_manager().tokens
+        self._source_lbl.setStyleSheet(f"color: {tok.text_muted}; font-family: {FONT_CSS_STACK}; font-size: 11px;")
+        self._offset_lbl.setStyleSheet(f"color: {tok.text_secondary}; font-family: {FONT_CSS_STACK}; font-size: 11px; min-width: 48px;")
+        btn_style = (
+            f"QPushButton {{ background: {tok.surface_elevated}; color: {tok.text_secondary}; "
+            f"border: 1px solid {tok.border_subtle}; border-radius: 8px; padding: 3px 8px; font-size: 11px; font-weight: 500; }}"
+            f"QPushButton:hover {{ background: {tok.surface_hover}; color: {tok.text_primary}; }}"
+            f"QPushButton:checked {{ background: {rgba_css(tok.accent, 0.22)}; color: {tok.accent}; "
+            f"border-color: {rgba_css(tok.accent, 0.45)}; font-weight: 600; }}"
+        )
+        for btn in (self._romaji_btn, self._minus_btn, self._plus_btn, self._detach_btn):
+            btn.setStyleSheet(btn_style)
+        self._canvas.update()
+
+    def setDisplayMode(self, mode: str) -> None:
+        self._canvas.setDisplayMode(mode)
+        self._romaji_btn.blockSignals(True)
+        self._romaji_btn.setChecked(mode != "original")
+        self._romaji_btn.blockSignals(False)
+
+    def setAlignmentMode(self, alignment: str) -> None:
+        self._canvas.setAlignmentMode(alignment)
+
+    def setFontSizePx(self, active_pt: int) -> None:
+        ap = max(11, min(24, int(active_pt)))
+        self._canvas.setFontSizes(ap, max(10, ap - 3))
 
     def _on_romaji_toggled(self, checked: bool) -> None:
         self._canvas.setRomanizeEnabled(checked)

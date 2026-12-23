@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import random
 import time
 from typing import Optional
 
@@ -19,6 +20,8 @@ from PySide6.QtGui import (
     QPixmap,
 )
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+
+from src.theme import ThemeTokens, get_theme_manager, qcolor_alpha, rgba_css
 
 
 class MarqueeLabel(QWidget):
@@ -159,48 +162,55 @@ class RoundedCoverLabel(QWidget):
         clip.addRoundedRect(rect, self._radius, self._radius)
         painter.setClipPath(clip)
 
+        t = get_theme_manager().tokens
         if self._scaled is not None:
             sx = (self._scaled.width() / self._scaled.devicePixelRatioF() - self.width()) / 2.0
             sy = (self._scaled.height() / self._scaled.devicePixelRatioF() - self.height()) / 2.0
             painter.drawPixmap(QPointF(-sx, -sy), self._scaled)
             painter.setClipping(False)
-            painter.setPen(QPen(QColor(255, 255, 255, 28), 1.0))
+            painter.setPen(QPen(qcolor_alpha(t.border_subtle, 0.85), 1.0))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), self._radius, self._radius)
             return
 
-        # Dark placeholder matching refined dark glass card
-        painter.fillPath(clip, QColor("#1E1E26"))
+        # Sakura nocturnal placeholder card
+        bg_grad = QLinearGradient(0, 0, self.width(), self.height())
+        if t.is_dark:
+            bg_grad.setColorAt(0.0, QColor("#241536"))
+            bg_grad.setColorAt(1.0, QColor("#150E22"))
+        else:
+            bg_grad.setColorAt(0.0, QColor("#F8ECF4"))
+            bg_grad.setColorAt(1.0, QColor("#EDE0F0"))
+        painter.fillPath(clip, bg_grad)
 
-        # Crisp vector eighth-note pair
-        w = self.width()
-        h = self.height()
-        note_color = QColor("#8A8A94")
+        # Delicate 5-petal Sakura silhouette motif
+        w = float(self.width())
+        h = float(self.height())
+        cx, cy = w / 2.0, h / 2.0
+        r = min(w, h) * 0.30
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(note_color)
+        painter.setBrush(qcolor_alpha(t.accent, 0.78 if t.is_dark else 0.72))
+        _draw_sakura_flower(painter, cx, cy, r)
 
-        cx1 = w * 0.36
-        cx2 = w * 0.64
-        cy1 = h * 0.68
-        cy2 = h * 0.62
-        rx = max(2.0, w * 0.085)
-        ry = max(1.6, h * 0.068)
+        # 3 tiny resting equalizer cutouts matching brand emblem
+        bar_c = QColor("#190537") if t.is_dark else QColor("#FFFFFF")
+        painter.setBrush(bar_c)
+        bw = max(1.4, r * 0.23)
+        bg = max(1.0, r * 0.14)
+        heights = (0.48, 0.86, 0.66)
+        tot = 3 * bw + 2 * bg
+        bx = cx - tot / 2.0
+        for hf in heights:
+            bh = max(2.2, r * hf)
+            painter.drawRoundedRect(
+                QRectF(bx, cy - bh / 2.0 + r * 0.05, bw, bh), bw / 2.0, bw / 2.0
+            )
+            bx += bw + bg
 
-        painter.drawEllipse(QPointF(cx1, cy1), rx, ry)
-        painter.drawEllipse(QPointF(cx2, cy2), rx, ry)
-
-        pen = QPen(note_color, max(1.6, w * 0.055))
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        painter.setPen(pen)
-        stem_top_y1 = h * 0.32
-        stem_top_y2 = h * 0.27
-        painter.drawLine(QPointF(cx1 + rx * 0.8, cy1), QPointF(cx1 + rx * 0.8, stem_top_y1))
-        painter.drawLine(QPointF(cx2 + rx * 0.8, cy2), QPointF(cx2 + rx * 0.8, stem_top_y2))
-
-        beam_pen = QPen(note_color, max(2.2, w * 0.09))
-        beam_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        painter.setPen(beam_pen)
-        painter.drawLine(QPointF(cx1 + rx * 0.8, stem_top_y1), QPointF(cx2 + rx * 0.8, stem_top_y2))
+        painter.setClipping(False)
+        painter.setPen(QPen(qcolor_alpha(t.border_subtle, 0.9), 1.0))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), self._radius, self._radius)
 
 
 class EqualizerWidget(QWidget):
@@ -244,13 +254,14 @@ class EqualizerWidget(QWidget):
         total_w = 4 * bar_w + 3 * gap
         start_x = (self.width() - total_w) / 2.0
         max_h = self.height() - 2.0
+        tok = get_theme_manager().tokens
 
         for i in range(4):
             level = self._bands[i] if self._active else 0.16
             bh = max(3.0, max_h * level)
             x = start_x + i * (bar_w + gap)
             y = (self.height() - bh) / 2.0
-            color = self._accent if self._active else QColor(150, 150, 160, 140)
+            color = QColor(tok.accent) if self._active else qcolor_alpha(tok.text_muted, 0.55)
             painter.setBrush(color)
             painter.drawRoundedRect(QRectF(x, y, bar_w, bh), 1.3, 1.3)
 
@@ -479,26 +490,27 @@ class NotchProgressBar(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
 
+        t = get_theme_manager().tokens
         active_scrubber = self._seekable and (self._hovered or self._dragging)
         s = self._scale
-        bar_h = (6.0 if active_scrubber else 4.0) * s
+        bar_h = (5.5 if active_scrubber else 3.5) * s
         pad = 4.0 * s
         track_w = max(8.0, float(self.width()) - 2.0 * pad)
         y = (self.height() - bar_h) / 2.0
         track_rect = QRectF(pad, y, track_w, bar_h)
-        painter.setBrush(QColor(255, 255, 255, 34))
+        painter.setBrush(qcolor_alpha(t.lavender, 0.32 if t.is_dark else 0.26))
         painter.drawRoundedRect(track_rect, bar_h * 0.5, bar_h * 0.5)
 
         if self._progress > 0.0:
             fill_w = max(bar_h, track_w * self._progress)
             fill_rect = QRectF(pad, y, min(track_w, fill_w), bar_h)
-            painter.setBrush(QColor("#FFFFFF") if active_scrubber else QColor("#ECECF2"))
+            painter.setBrush(QColor(t.accent_hover if active_scrubber else t.accent))
             painter.drawRoundedRect(fill_rect, bar_h * 0.5, bar_h * 0.5)
 
         if active_scrubber:
             tx = pad + track_w * self._progress
             ty = self.height() / 2.0
-            painter.setBrush(QColor("#FFFFFF"))
+            painter.setBrush(QColor(t.accent_hover))
             painter.drawEllipse(QPointF(tx, ty), 5.5 * s, 5.5 * s)
 
 
@@ -570,33 +582,33 @@ class NusaIconButton(QPushButton):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
+        t = get_theme_manager().tokens
         w = float(self.width())
         h = float(self.height())
         gs = min(w, h) / float(self._base_size)
 
         if self._hero_circle:
-            painter.setPen(QPen(QColor(255, 255, 255, 36 if self._hovered else 22), max(1.0, 1.0 * gs)))
-            painter.setBrush(
-                QColor(255, 255, 255, 58 if self._hovered else 38)
-            )
+            hero_bg = QColor(t.accent_hover if self._hovered else t.accent)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(hero_bg)
             painter.drawEllipse(QRectF(1.0, 1.0, w - 2.0, h - 2.0))
         elif self._hovered and self._enabled_visual:
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(255, 255, 255, 26))
+            painter.setBrush(QColor(t.surface_hover))
             painter.drawRoundedRect(QRectF(1, 1, w - 2, h - 2), 8.0 * gs, 8.0 * gs)
         elif self._active:
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(255, 255, 255, 20))
+            painter.setBrush(qcolor_alpha(t.accent, 0.18 if t.is_dark else 0.14))
             painter.drawRoundedRect(QRectF(1, 1, w - 2, h - 2), 8.0 * gs, 8.0 * gs)
 
-        if self._active:
-            fg = QColor("#5CE1A6")
-        elif self._hero_circle:
-            fg = QColor("#FFFFFF")
+        if self._hero_circle:
+            fg = QColor(t.text_on_accent)
+        elif self._active:
+            fg = QColor(t.accent)
         elif self._enabled_visual:
-            fg = QColor("#F2F2F7") if self._hovered else QColor("#B4B4BE")
+            fg = QColor(t.text_primary if self._hovered else t.text_secondary)
         else:
-            fg = QColor("#4A4A52")
+            fg = QColor(t.text_muted)
 
         cx = w / 2.0
         cy = h / 2.0
@@ -627,72 +639,48 @@ class NusaIconButton(QPushButton):
             painter.drawEllipse(QPointF(cx + 2.5, cy - 0.8), 1.3, 1.3)
 
         elif name == "play":
-            grad = QLinearGradient(cx - 5.5, cy - 7.0, cx + 6.5, cy + 7.0)
-            if self._hovered or self._hero_circle:
-                grad.setColorAt(0.0, QColor("#6C7CFF"))
-                grad.setColorAt(1.0, QColor("#00D1FF"))
-            else:
-                grad.setColorAt(0.0, QColor("#F2F5FA"))
-                grad.setColorAt(1.0, QColor("#BFC8D8"))
-            painter.setPen(QPen(QBrush(grad), 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-            painter.setBrush(grad)
+            c_play = fg if self._hero_circle else QColor(t.accent_hover if self._hovered else t.text_primary)
+            painter.setPen(QPen(c_play, 1.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            painter.setBrush(c_play)
             tri = QPainterPath()
-            tri.moveTo(cx - 4.0, cy - 6.0)
-            tri.lineTo(cx + 6.2, cy)
-            tri.lineTo(cx - 4.0, cy + 6.0)
+            tri.moveTo(cx - 3.8, cy - 5.8)
+            tri.lineTo(cx + 6.0, cy)
+            tri.lineTo(cx - 3.8, cy + 5.8)
             tri.closeSubpath()
             painter.drawPath(tri)
 
         elif name == "pause":
-            grad = QLinearGradient(cx - 6.0, cy - 7.0, cx + 6.0, cy + 7.0)
-            if self._hovered or self._hero_circle:
-                grad.setColorAt(0.0, QColor("#6C7CFF"))
-                grad.setColorAt(1.0, QColor("#00D1FF"))
-            else:
-                grad.setColorAt(0.0, QColor("#F2F5FA"))
-                grad.setColorAt(1.0, QColor("#BFC8D8"))
+            c_pause = fg if self._hero_circle else QColor(t.accent_hover if self._hovered else t.text_primary)
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(grad)
-            painter.drawRoundedRect(QRectF(cx - 5.6, cy - 6.8, 4.0, 13.6), 2.0, 2.0)
-            painter.drawRoundedRect(QRectF(cx + 1.6, cy - 6.8, 4.0, 13.6), 2.0, 2.0)
+            painter.setBrush(c_pause)
+            painter.drawRoundedRect(QRectF(cx - 5.2, cy - 6.4, 3.8, 12.8), 1.9, 1.9)
+            painter.drawRoundedRect(QRectF(cx + 1.4, cy - 6.4, 3.8, 12.8), 1.9, 1.9)
 
         elif name == "prev":
-            grad = QLinearGradient(cx - 7.0, cy - 7.0, cx + 7.0, cy + 7.0)
-            if self._hovered or self._active:
-                grad.setColorAt(0.0, QColor("#5E72FF"))
-                grad.setColorAt(1.0, QColor("#00CCFF"))
-            else:
-                grad.setColorAt(0.0, QColor("#E4E9F2"))
-                grad.setColorAt(1.0, QColor("#9FAAC0"))
-            pen = QPen(QBrush(grad), 1.9, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+            c_nav = QColor(t.accent if (self._hovered or self._active) else t.text_primary)
+            pen = QPen(c_nav, 1.85, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
             painter.setPen(pen)
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawLine(QPointF(cx - 6.2, cy - 6.0), QPointF(cx - 6.2, cy + 6.0))
+            painter.drawLine(QPointF(cx - 6.0, cy - 5.8), QPointF(cx - 6.0, cy + 5.8))
             tri = QPainterPath()
-            tri.moveTo(cx + 5.6, cy - 5.2)
+            tri.moveTo(cx + 5.4, cy - 5.0)
             tri.lineTo(cx - 2.4, cy)
-            tri.lineTo(cx + 5.6, cy + 5.2)
+            tri.lineTo(cx + 5.4, cy + 5.0)
             tri.closeSubpath()
             painter.drawPath(tri)
 
         elif name == "next":
-            grad = QLinearGradient(cx - 7.0, cy - 7.0, cx + 7.0, cy + 7.0)
-            if self._hovered or self._active:
-                grad.setColorAt(0.0, QColor("#5E72FF"))
-                grad.setColorAt(1.0, QColor("#00CCFF"))
-            else:
-                grad.setColorAt(0.0, QColor("#E4E9F2"))
-                grad.setColorAt(1.0, QColor("#9FAAC0"))
-            pen = QPen(QBrush(grad), 1.9, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+            c_nav = QColor(t.accent if (self._hovered or self._active) else t.text_primary)
+            pen = QPen(c_nav, 1.85, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
             painter.setPen(pen)
             painter.setBrush(Qt.BrushStyle.NoBrush)
             tri = QPainterPath()
-            tri.moveTo(cx - 5.6, cy - 5.2)
+            tri.moveTo(cx - 5.4, cy - 5.0)
             tri.lineTo(cx + 2.4, cy)
-            tri.lineTo(cx - 5.6, cy + 5.2)
+            tri.lineTo(cx - 5.4, cy + 5.0)
             tri.closeSubpath()
             painter.drawPath(tri)
-            painter.drawLine(QPointF(cx + 6.2, cy - 6.0), QPointF(cx + 6.2, cy + 6.0))
+            painter.drawLine(QPointF(cx + 6.0, cy - 5.8), QPointF(cx + 6.0, cy + 5.8))
 
         elif name in ("volume", "muted"):
             painter.setPen(Qt.PenStyle.NoPen)
@@ -848,14 +836,8 @@ class NusaIconButton(QPushButton):
                 painter.drawPath(heart)
 
         elif name == "shuffle":
-            grad = QLinearGradient(cx - 7.0, cy - 6.0, cx + 7.0, cy + 6.0)
-            if self._hovered or self._active:
-                grad.setColorAt(0.0, QColor("#00D9FF"))
-                grad.setColorAt(1.0, QColor("#4A9EFF"))
-            else:
-                grad.setColorAt(0.0, QColor("#C6CEDD"))
-                grad.setColorAt(1.0, QColor("#8F9BB2"))
-            pen = QPen(QBrush(grad), 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+            c_shf = QColor(t.accent if (self._hovered or self._active) else t.text_secondary)
+            pen = QPen(c_shf, 1.85, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
             painter.setPen(pen)
             painter.setBrush(Qt.BrushStyle.NoBrush)
             p1 = QPainterPath()
@@ -872,14 +854,8 @@ class NusaIconButton(QPushButton):
             painter.drawLine(QPointF(cx + 4.1, cy + 5.5), QPointF(cx + 6.4, cy + 3.6))
 
         elif name == "repeat":
-            grad = QLinearGradient(cx - 7.0, cy - 6.0, cx + 7.0, cy + 6.0)
-            if self._hovered or self._active:
-                grad.setColorAt(0.0, QColor("#00B4D8"))
-                grad.setColorAt(1.0, QColor("#0077B6"))
-            else:
-                grad.setColorAt(0.0, QColor("#C6CEDD"))
-                grad.setColorAt(1.0, QColor("#8F9BB2"))
-            pen = QPen(QBrush(grad), 1.9, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+            c_rep = QColor(t.accent if (self._hovered or self._active) else t.text_secondary)
+            pen = QPen(c_rep, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
             painter.setPen(pen)
             painter.setBrush(Qt.BrushStyle.NoBrush)
             top = QPainterPath()
@@ -899,6 +875,18 @@ class NusaIconButton(QPushButton):
             painter.drawLine(QPointF(cx - 2.8, cy + 2.4), QPointF(cx - 5.2, cy + 4.4))
             painter.drawLine(QPointF(cx - 2.8, cy + 6.4), QPointF(cx - 5.2, cy + 4.4))
             painter.drawLine(QPointF(cx, cy - 1.6), QPointF(cx, cy + 1.6))
+
+        elif name == "settings":
+            pen = QPen(fg, 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(QPointF(cx, cy), 2.5, 2.5)
+            for a_deg in range(0, 360, 60):
+                rad = math.radians(a_deg)
+                painter.drawLine(
+                    QPointF(cx + math.cos(rad) * 3.8, cy + math.sin(rad) * 3.8),
+                    QPointF(cx + math.cos(rad) * 5.9, cy + math.sin(rad) * 5.9),
+                )
 
         elif name in ("chevron_left", "chevron_right"):
             pen = QPen(fg, 1.8)
@@ -1236,10 +1224,11 @@ class _UpdateDownloadBadge(QWidget):
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        t = get_theme_manager().tokens
         s = float(self.width())
         rect = QRectF(0.75, 0.75, s - 1.5, s - 1.5)
-        painter.setPen(QPen(QColor(98, 186, 255, 56), 1.0))
-        painter.setBrush(QColor("#0D2F59"))
+        painter.setPen(QPen(qcolor_alpha(t.accent, 0.42), 1.0))
+        painter.setBrush(qcolor_alpha(t.accent, 0.16 if t.is_dark else 0.12))
         painter.drawEllipse(rect)
 
         cx = s / 2.0
@@ -1249,7 +1238,7 @@ class _UpdateDownloadBadge(QWidget):
         painter.translate(cx, cy)
         painter.scale(gs, gs)
         painter.translate(-cx, -cy)
-        pen = QPen(QColor("#5CC2FF"), 1.9)
+        pen = QPen(QColor(t.accent), 1.9)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         painter.setPen(pen)
@@ -1310,12 +1299,13 @@ class _NotchUpdateProgressBar(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
 
+        tok = get_theme_manager().tokens
         s = self._scale
         bar_h = 6.0 * s
         y = (float(self.height()) - bar_h) / 2.0
         track_w = max(16.0, float(self.width()) - 2.0)
         track = QRectF(1.0, y, track_w, bar_h)
-        painter.setBrush(QColor("#23252C"))
+        painter.setBrush(qcolor_alpha(tok.lavender, 0.30))
         painter.drawRoundedRect(track, bar_h * 0.5, bar_h * 0.5)
 
         min_cap = 8.0 * s
@@ -1327,7 +1317,7 @@ class _NotchUpdateProgressBar(QWidget):
             fill_w = max(min_cap, track_w * (self._percent / 100.0))
 
         fill = QRectF(1.0, y, min(track_w, fill_w), bar_h)
-        painter.setBrush(QColor("#5CC2FF"))
+        painter.setBrush(QColor(tok.accent))
         painter.drawRoundedRect(fill, bar_h * 0.5, bar_h * 0.5)
 
 
@@ -1393,6 +1383,7 @@ class UpdateBannerWidget(QWidget):
         self.setScale(1.0)
 
     def _apply_banner_styles(self) -> None:
+        tok = get_theme_manager().tokens
         s = self._scale
         t_px = round(13.5 * s, 1)
         sub_px = round(11.5 * s, 1)
@@ -1402,60 +1393,60 @@ class UpdateBannerWidget(QWidget):
         close_h = int(round(32 * s))
         close_r = close_h // 2
 
-        title_color = "#FF8A8A" if self._mode == "error" else "#FFFFFF"
-        sub_color = "#B4A2A2" if self._mode == "error" else "#8E8E9E"
+        title_color = tok.error if self._mode == "error" else tok.text_primary
+        sub_color = tok.text_secondary if self._mode == "error" else tok.text_muted
         self._title.setStyleSheet(
-            f"color: {title_color}; font-family: 'Segoe UI'; font-size: {t_px}px; font-weight: 700;"
+            f"color: {title_color}; font-family: 'Segoe UI Variable Text', 'Segoe UI'; font-size: {t_px}px; font-weight: 700;"
         )
         self._subtitle.setStyleSheet(
-            f"color: {sub_color}; font-family: 'Segoe UI'; font-size: {sub_px}px; font-weight: 400;"
+            f"color: {sub_color}; font-family: 'Segoe UI Variable Text', 'Segoe UI'; font-size: {sub_px}px; font-weight: 400;"
         )
         self._later_btn.setFixedHeight(btn_h)
         self._later_btn.setStyleSheet(
             f"""
             QPushButton {{
-                background-color: #23242A;
-                color: #FFFFFF;
-                border: none;
+                background-color: {tok.surface_elevated};
+                color: {tok.text_primary};
+                border: 1px solid {tok.border_subtle};
                 border-radius: {btn_r}px;
                 padding: 0 {int(round(15 * s))}px;
-                font-family: 'Segoe UI';
+                font-family: 'Segoe UI Variable Text', 'Segoe UI';
                 font-size: {btn_px}px;
                 font-weight: 600;
             }}
-            QPushButton:hover {{ background-color: #2F3139; }}
+            QPushButton:hover {{ background-color: {tok.surface_hover}; }}
             """
         )
         self._update_btn.setFixedHeight(btn_h)
         self._update_btn.setStyleSheet(
             f"""
             QPushButton {{
-                background-color: #103766;
-                color: #6BC6FF;
+                background-color: {tok.accent};
+                color: {tok.text_on_accent};
                 border: none;
                 border-radius: {btn_r}px;
                 padding: 0 {int(round(16 * s))}px;
-                font-family: 'Segoe UI';
+                font-family: 'Segoe UI Variable Text', 'Segoe UI';
                 font-size: {btn_px}px;
                 font-weight: 700;
             }}
-            QPushButton:hover {{ background-color: #184B8A; }}
+            QPushButton:hover {{ background-color: {tok.accent_hover}; }}
             """
         )
         self._close_btn.setFixedHeight(close_h)
         self._close_btn.setStyleSheet(
             f"""
             QPushButton {{
-                background-color: #23242A;
-                color: #FFFFFF;
-                border: none;
+                background-color: {tok.surface_elevated};
+                color: {tok.text_primary};
+                border: 1px solid {tok.border_subtle};
                 border-radius: {close_r}px;
                 padding: 0 {int(round(14 * s))}px;
-                font-family: 'Segoe UI';
+                font-family: 'Segoe UI Variable Text', 'Segoe UI';
                 font-size: {btn_px}px;
                 font-weight: 600;
             }}
-            QPushButton:hover {{ background-color: #2F3139; }}
+            QPushButton:hover {{ background-color: {tok.surface_hover}; }}
             """
         )
 
@@ -1685,6 +1676,7 @@ class PageDotDockWidget(QWidget):
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        tok = get_theme_manager().tokens
         t = self._expand_t
         s = self._scale
         cap = self._capsule_rect()
@@ -1692,8 +1684,8 @@ class PageDotDockWidget(QWidget):
 
         # Capsule fades in smoothly as it expands on hover
         if t > 0.02:
-            painter.setPen(QPen(QColor(255, 255, 255, int(24 * t)), 1.0))
-            painter.setBrush(QColor(255, 255, 255, int(22 * t)))
+            painter.setPen(QPen(qcolor_alpha(tok.border, 0.75 * t), 1.0))
+            painter.setBrush(qcolor_alpha(tok.surface_elevated, 0.92 * t))
             painter.drawRoundedRect(cap, cap.height() / 2.0, cap.height() / 2.0)
 
         # Compact dots fade out as icons fade in
@@ -1706,8 +1698,11 @@ class PageDotDockWidget(QWidget):
             x = (float(self.width()) - total_w) / 2.0
             painter.setPen(Qt.PenStyle.NoPen)
             for i, dw in enumerate(widths):
-                alpha = int((245 if i == self._current_page else 85) * dot_alpha_scale)
-                painter.setBrush(QColor(255, 255, 255, alpha))
+                if i == self._current_page:
+                    dc = qcolor_alpha(tok.accent, dot_alpha_scale)
+                else:
+                    dc = qcolor_alpha(tok.text_muted, 0.52 * dot_alpha_scale)
+                painter.setBrush(dc)
                 painter.drawRoundedRect(QRectF(x, cy - dot_h / 2.0, dw, dot_h), dot_h / 2.0, dot_h / 2.0)
                 x += dw + gap
 
@@ -1716,20 +1711,18 @@ class PageDotDockWidget(QWidget):
             icon_alpha = min(1.0, (t - 0.25) / 0.65)
             centers = self._slot_centers(cap)
             div_x = (centers[self._num_pages - 1] + centers[self._num_pages]) / 2.0
-            painter.setPen(QPen(QColor(255, 255, 255, int(42 * icon_alpha)), 1.0))
+            painter.setPen(QPen(qcolor_alpha(tok.border, 0.85 * icon_alpha), 1.0))
             painter.drawLine(QPointF(div_x, cy - 7.0 * s), QPointF(div_x, cy + 7.0 * s))
 
             for idx, cx in enumerate(centers):
                 is_cur = idx == self._current_page
                 is_hov = idx == self._hovered_slot
-                if is_cur and idx == 0:
-                    c = QColor(255, 77, 109, int(255 * icon_alpha))
-                elif is_cur:
-                    c = QColor(92, 225, 166, int(255 * icon_alpha))
+                if is_cur:
+                    c = qcolor_alpha(tok.accent, icon_alpha)
                 elif is_hov:
-                    c = QColor(255, 255, 255, int(255 * icon_alpha))
+                    c = qcolor_alpha(tok.text_primary, icon_alpha)
                 else:
-                    c = QColor(175, 178, 192, int(205 * icon_alpha))
+                    c = qcolor_alpha(tok.text_secondary, 0.82 * icon_alpha)
                 painter.save()
                 painter.translate(cx, cy)
                 painter.scale(s, s)
@@ -1845,3 +1838,207 @@ class BouncyCarouselWidget(QWidget):
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._layout_pages()
+
+
+def _draw_sakura_flower(painter: QPainter, cx: float, cy: float, radius: float) -> None:
+    """Paint a crisp 5-petal notched Sakura blossom centered at (cx, cy)."""
+    for idx in range(5):
+        angle_deg = -90.0 + idx * 72.0
+        painter.save()
+        painter.translate(cx, cy)
+        painter.rotate(angle_deg)
+        p = QPainterPath()
+        p.moveTo(0.0, -radius * 0.06)
+        p.cubicTo(-radius * 0.34, -radius * 0.24, -radius * 0.42, -radius * 0.80, -radius * 0.12, -radius * 1.00)
+        p.lineTo(0.0, -radius * 0.82)
+        p.lineTo(radius * 0.12, -radius * 1.00)
+        p.cubicTo(radius * 0.42, -radius * 0.80, radius * 0.34, -radius * 0.24, 0.0, -radius * 0.06)
+        painter.drawPath(p)
+        painter.restore()
+
+
+class SakuraEmblemWidget(QWidget):
+    """Signature 5-petal Sakura blossom emblem with 3 smoothly animated inner equalizer bars."""
+
+    _REST_LEVELS = (0.48, 0.90, 0.68)
+
+    def __init__(self, size: int = 20, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._base_size = max(14, int(size))
+        self._levels: list[float] = list(self._REST_LEVELS)
+        self._playing = False
+        self._eq_enabled = True
+        self.setFixedSize(self._base_size, self._base_size)
+
+    def setScale(self, scale: float) -> None:
+        sz = max(14, int(round(self._base_size * max(0.8, float(scale)))))
+        self.setFixedSize(sz, sz)
+        self.update()
+
+    def setEqualizerEnabled(self, enabled: bool) -> None:
+        self._eq_enabled = bool(enabled)
+        if not self._eq_enabled:
+            self._levels = list(self._REST_LEVELS)
+        self.update()
+
+    def setLevels(self, bands: list[float], playing: bool) -> None:
+        self._playing = bool(playing)
+        if not self._eq_enabled or not self._playing:
+            self._levels = list(self._REST_LEVELS)
+        elif bands and len(bands) >= 3:
+            step = max(1, len(bands) // 3)
+            out: list[float] = []
+            for i in range(3):
+                chunk = bands[i * step : min(len(bands), (i + 1) * step)]
+                avg = sum(float(v) for v in chunk) / max(1, len(chunk))
+                out.append(max(0.24, min(0.98, avg)))
+            self._levels = out
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        tok = get_theme_manager().tokens
+        w, h = float(self.width()), float(self.height())
+        cx, cy = w / 2.0, h / 2.0
+        r = min(w, h) * 0.45
+
+        # Subtle soft glow only when actively playing
+        if self._playing and self._eq_enabled:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(qcolor_alpha(tok.accent, 0.16))
+            painter.drawEllipse(QPointF(cx, cy), r * 1.08, r * 1.08)
+
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(tok.accent))
+        _draw_sakura_flower(painter, cx, cy, r)
+
+        # 3 vertical rounded equalizer bars centered inside the flower
+        bar_color = QColor(tok.text_on_accent)
+        painter.setBrush(bar_color)
+        bar_w = max(1.3, r * 0.24)
+        gap = max(0.85, r * 0.14)
+        total_w = 3.0 * bar_w + 2.0 * gap
+        start_x = cx - total_w / 2.0
+        max_h = r * 0.94
+        base_cy = cy + r * 0.06
+        for i in range(3):
+            lv = self._levels[i]
+            bh = max(bar_w * 1.2, max_h * lv)
+            x = start_x + i * (bar_w + gap)
+            y = base_cy - bh / 2.0
+            painter.drawRoundedRect(QRectF(x, y, bar_w, bh), bar_w * 0.5, bar_w * 0.5)
+
+
+class _Petal:
+    __slots__ = ("x", "y", "vx", "vy", "rot", "vrot", "size", "age", "life")
+
+    def __init__(self, x: float, y: float, vx: float, vy: float, rot: float, vrot: float, size: float, life: float) -> None:
+        self.x = x
+        self.y = y
+        self.vx = vx
+        self.vy = vy
+        self.rot = rot
+        self.vrot = vrot
+        self.size = size
+        self.age = 0.0
+        self.life = life
+
+
+class SakuraPetalOverlay(QWidget):
+    """Click-through transient overlay spawning 2-4 drifting Sakura petals (0% idle CPU)."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self._petals: list[_Petal] = []
+        self._last_mono = 0.0
+        self._enabled = True
+
+        self._timer = QTimer(self)
+        self._timer.setInterval(16)
+        self._timer.timeout.connect(self._tick)
+
+    def setEnabled(self, enabled: bool) -> None:
+        self._enabled = bool(enabled)
+        if not self._enabled:
+            self.clear()
+
+    def clear(self) -> None:
+        self._petals.clear()
+        self._timer.stop()
+        self.hide()
+
+    def trigger(self, origin_x: float, origin_y: float, count: int = 3) -> None:
+        """Spawn 2-4 subtle drifting petals near origin; stops automatically within ~950 ms."""
+        if not self._enabled:
+            return
+        n = max(1, min(4, int(count)))
+        if len(self._petals) >= 4:
+            return
+        room = 4 - len(self._petals)
+        for i in range(min(n, room)):
+            dx = (i - (n - 1) / 2.0) * 56.0 + random.uniform(-18.0, 18.0)
+            p = _Petal(
+                x=origin_x + dx,
+                y=origin_y + random.uniform(-4.0, 8.0),
+                vx=random.uniform(-22.0, 26.0),
+                vy=random.uniform(28.0, 48.0),
+                rot=random.uniform(0.0, 360.0),
+                vrot=random.uniform(-110.0, 110.0),
+                size=random.uniform(5.0, 7.5),
+                life=random.uniform(0.68, 0.96),
+            )
+            self._petals.append(p)
+        self._last_mono = time.monotonic()
+        self.show()
+        self.raise_()
+        if not self._timer.isActive():
+            self._timer.start()
+
+    def _tick(self) -> None:
+        now = time.monotonic()
+        dt = min(0.05, max(0.004, now - self._last_mono))
+        self._last_mono = now
+        alive: list[_Petal] = []
+        for p in self._petals:
+            p.age += dt
+            if p.age >= p.life:
+                continue
+            p.x += p.vx * dt + math.sin(p.age * 7.5) * 14.0 * dt
+            p.y += p.vy * dt
+            p.rot += p.vrot * dt
+            alive.append(p)
+        self._petals = alive
+        if not self._petals:
+            self._timer.stop()
+            self.hide()
+        else:
+            self.update()
+
+    def paintEvent(self, event) -> None:
+        if not self._petals:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        tok = get_theme_manager().tokens
+        for p in self._petals:
+            progress = p.age / max(0.01, p.life)
+            alpha = 0.42 * (1.0 - progress) * min(1.0, progress / 0.15)
+            if alpha <= 0.01:
+                continue
+            painter.save()
+            painter.translate(p.x, p.y)
+            painter.rotate(p.rot)
+            painter.setBrush(qcolor_alpha(tok.accent_hover if tok.is_dark else tok.accent, alpha))
+            s = p.size
+            path = QPainterPath()
+            path.moveTo(0.0, s * 0.5)
+            path.cubicTo(-s * 0.65, s * 0.1, -s * 0.6, -s * 0.7, -s * 0.16, -s * 0.75)
+            path.lineTo(0.0, -s * 0.55)
+            path.lineTo(s * 0.16, -s * 0.75)
+            path.cubicTo(s * 0.6, -s * 0.7, s * 0.65, s * 0.1, 0.0, s * 0.5)
+            painter.drawPath(path)
+            painter.restore()

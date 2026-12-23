@@ -1,6 +1,6 @@
 ; Inno Setup Script for BentoBar (Per-User, No Admin Required)
 #define MyAppName "BentoBar"
-#define MyAppVersion "1.9.2"
+#define MyAppVersion "2.0.0"
 #define MyAppPublisher "Cristhian (crisyov)"
 #define MyAppURL "https://github.com/crisyov/bentobar"
 #define MyAppExeName "BentoBar.exe"
@@ -18,7 +18,7 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=..\dist
 OutputBaseFilename=BentoBar-Setup-v{#MyAppVersion}
-SetupIconFile=..\assets\icon.ico
+SetupIconFile=..\assets\branding\BentoBar.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2/normal
 SolidCompression=yes

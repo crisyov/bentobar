@@ -566,6 +566,113 @@ def test_apple_ui_and_no_focus_steal() -> None:
     print("[PASS] Scaling, bouncy carousel, hover dock, minimized-only visualizer & no-focus")
 
 
+def test_sakura_edition_design_and_settings() -> None:
+    from PIL import Image
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication
+    from src.config import AppConfig, _validate_config
+    from src.models import LyricLine, LyricsData, NotificationItem
+    from src.theme import (
+        SAKURA_DARK,
+        SAKURA_LIGHT,
+        contrast_ratio,
+        get_theme_manager,
+    )
+    from src.ui.lyrics_widget import _SyncedLyricsCanvas
+    from src.ui.notifications_widget import NotificationBannerWidget
+    from src.ui.settings_window import SettingsWindow
+    from src.ui.widgets import SakuraEmblemWidget, SakuraPetalOverlay
+    from src.utils.resources import get_asset_path, verify_branding_assets
+    from src.utils.window_detector import is_fullscreen_app_active
+
+    # 1. Branding assets & 9-size ICO check
+    brand = verify_branding_assets()
+    assert all(brand.values()), f"Missing branding assets: {brand}"
+    ico_path = get_asset_path("branding", "BentoBar.ico")
+    with Image.open(ico_path) as im:
+        sizes = set(im.info.get("sizes", []))
+    expected_sizes = {(16, 16), (20, 20), (24, 24), (32, 32), (40, 40), (48, 48), (64, 64), (128, 128), (256, 256)}
+    assert expected_sizes.issubset(sizes), f"Missing ICO sizes: {expected_sizes - sizes}"
+
+    # 2. WCAG AA contrast validation
+    for tok in (SAKURA_DARK, SAKURA_LIGHT):
+        c_prim = contrast_ratio(tok.text_primary, tok.surface)
+        c_sec = contrast_ratio(tok.text_secondary, tok.surface)
+        c_acc = contrast_ratio(tok.text_on_accent, tok.accent)
+        assert c_prim >= 7.0, f"{tok.name} primary contrast too low: {c_prim:.2f}"
+        assert c_sec >= 4.5, f"{tok.name} secondary contrast too low: {c_sec:.2f}"
+        assert c_acc >= 4.5, f"{tok.name} on-accent contrast too low: {c_acc:.2f}"
+
+    # 3. Config backward-compatible validation
+    bad = AppConfig(theme_mode="Invalid", bar_opacity=5.0, corner_radius=999, hover_delay_ms=-50, lyrics_display_mode="bad")
+    _validate_config(bad)
+    assert bad.theme_mode == "SakuraDark"
+    assert bad.bar_opacity == 1.0
+    assert bad.corner_radius == 28
+    assert bad.hover_delay_ms == 0
+    assert bad.lyrics_display_mode == "both"
+
+    _ = QApplication.instance() or QApplication([])
+    tm = get_theme_manager()
+    tm.configure(mode="SakuraLight", emit=True)
+    assert not tm.tokens.is_dark
+    tm.configure(mode="SakuraDark", emit=True)
+    assert tm.tokens.is_dark
+
+    # 4. Sakura emblem & click-through petals
+    emb = SakuraEmblemWidget(size=22)
+    emb.setLevels([0.3, 0.9, 0.6], playing=True)
+    emb.setLevels([0.3, 0.9, 0.6], playing=False)
+
+    po = SakuraPetalOverlay()
+    assert bool(po.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents))
+    po.trigger(100, 20, count=6)  # clamped <= 4
+    assert len(po._petals) <= 4
+    po.clear()
+    assert len(po._petals) == 0 and not po._timer.isActive()
+
+    # 5. Lyrics canvas modes & idle timer stopped
+    lc = _SyncedLyricsCanvas()
+    assert not lc._anim_timer.isActive(), "Lyrics scroll timer must be idle when static"
+    lc.setLyrics(
+        LyricsData(
+            artist="Test",
+            title="Sakura",
+            synced_lines=[LyricLine(0.0, "夜の空を見上げて"), LyricLine(5.0, "桜の花が舞う")],
+            source="LRCLIB",
+        )
+    )
+    lc.setDisplayMode("both")
+    assert lc._line_rects[1][2] == "桜の花が舞う" and "sakura" in lc._line_rects[1][4].lower()
+    lc.setDisplayMode("original")
+    assert lc._line_rects[1][4] == ""
+    lc.setDisplayMode("romaji")
+    assert "sakura" in lc._line_rects[1][2].lower()
+
+    # 6. Notification privacy mask
+    nb = NotificationBannerWidget()
+    item = NotificationItem(
+        notif_id=7,
+        app_id="MSTeams",
+        app_name="Microsoft Teams",
+        app_color="#7B83EB",
+        title="Secret Title",
+        body="Confidential message",
+        timestamp_str="10:00 AM",
+    )
+    nb.setHideContent(True)
+    nb.setNotification(item)
+    assert "Confidential" not in nb._body_lbl.text() and "Secret" not in nb._title_lbl.text()
+
+    # 7. SettingsWindow (9 sections)
+    sw = SettingsWindow(AppConfig())
+    assert sw._stack.count() == 9
+    assert isinstance(is_fullscreen_app_active((0, 0, 1920, 1080), 0), bool)
+    print(
+        f"[PASS] Sakura Edition (9-size ICO, WCAG AA, live ThemeManager, emblem/petals, lyrics modes, privacy, 9-tab Settings)"
+    )
+
+
 if __name__ == "__main__":
     test_lrc_parser_and_offset()
     test_adb_parser()
@@ -578,6 +685,7 @@ if __name__ == "__main__":
     test_visualizer_and_spectrum()
     test_volume_mixer()
     test_apple_ui_and_no_focus_steal()
+    test_sakura_edition_design_and_settings()
     test_lrclib_live_fetch()
     test_cover_art_metadata_fetch()
     print("ALL_CORE_TESTS_PASSED")

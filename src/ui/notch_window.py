@@ -24,7 +24,16 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from src.config import AppConfig
 from src.models import LyricsData, NotificationItem, PlaybackState, TrackInfo
+from src.theme import (
+    FONT_CSS_STACK,
+    get_theme_manager,
+    is_windows_reduced_motion,
+    make_font,
+    qcolor_alpha,
+    rgba_css,
+)
 from src.ui.lyrics_widget import SyncedLyricsWidget
 from src.ui.notifications_widget import NotificationBannerWidget, NotificationCenterWidget
 from src.ui.queue_widget import QueueWidget
@@ -38,11 +47,13 @@ from src.ui.widgets import (
     NusaIconButton,
     PageDotDockWidget,
     RoundedCoverLabel,
+    SakuraEmblemWidget,
+    SakuraPetalOverlay,
     UnreadNotifPill,
     UpdateBannerWidget,
 )
 from src.utils.volume import SystemVolumeController
-from src.utils.window_detector import TabOverlapWatcher
+from src.utils.window_detector import TabOverlapWatcher, is_fullscreen_app_active
 
 _DAYS_ES = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"]
 _MONTHS_ES = [
@@ -161,6 +172,7 @@ class NusaNotchWindow(QWidget):
     update_notification_clicked = Signal()
     update_now_requested = Signal()
     audio_bridge_requested = Signal()
+    settings_requested = Signal()
 
     BASE_CANVAS_W = 540
     BASE_CANVAS_H = 512
@@ -231,12 +243,32 @@ class NusaNotchWindow(QWidget):
         self._lyrics_open = False
         self._status_hint = ""
         self._unread_count = 0
-        self._unread_accent_color = "#FF5A5F"
+        self._unread_accent_color = "#F69BCC"
         self._update_in_progress = False
-        self._hdr_dot_bg = "#1B2838"
-        self._hdr_dot_border = "#4C88D0"
+        self._hdr_dot_bg = "#191321"
+        self._hdr_dot_border = "#F69BCC"
         self._placeholder_pages: list[_PlaceholderPage] = []
         self._volume_ctrl = SystemVolumeController()
+
+        # Sakura Edition preferences state
+        self._show_brand_icon = True
+        self._animations_enabled = True
+        self._animation_speed = 1.0
+        self._sakura_petals_enabled = True
+        self._equalizer_enabled = True
+        self._reduced_motion = False
+        self._clock_show_seconds = False
+        self._clock_show_date = True
+        self._clock_show_weekday = True
+        self._lyrics_enabled = True
+        self._notif_duration_sec = 6
+        self._notif_muted_apps: set[str] = set()
+        self._performance_mode = "Balanced"
+        self._hide_in_fullscreen = True
+        self._reduce_effects_in_games = True
+        self._pause_hidden_animations = True
+        self._hidden_by_fullscreen = False
+        self._fullscreen_active = False
 
         # Activity / auto-hide / browser-overlap / peek tracking
         self._last_activity_mono = time.monotonic()
@@ -278,6 +310,8 @@ class NusaNotchWindow(QWidget):
             Qt.ConnectionType.QueuedConnection,
         )
         self._apply_scale_metrics(immediate=True)
+        self.apply_theme()
+        get_theme_manager().theme_changed.connect(self._on_theme_changed)
         self._update_clock()
         self._apply_state_immediate(NotchState.COLLAPSED)
         self._sync_tab_watcher_params()
@@ -303,11 +337,7 @@ class NusaNotchWindow(QWidget):
         cl.setContentsMargins(2, 0, 2, 0)
         cl.setSpacing(8)
 
-        self._mini_dot = QLabel(self._collapsed_bar)
-        self._mini_dot.setFixedSize(11, 11)
-        self._mini_dot.setStyleSheet(
-            "background-color: #253042; border: 2px solid #4880C8; border-radius: 5px;"
-        )
+        self._mini_dot = SakuraEmblemWidget(size=18, parent=self._collapsed_bar)
 
         self._mini_cover = RoundedCoverLabel(radius=5, parent=self._collapsed_bar)
         self._mini_cover.setFixedSize(21, 21)
@@ -529,12 +559,17 @@ class NusaNotchWindow(QWidget):
         self._player_pin_btn.setActive(self._pinned)
         self._player_pin_btn.clicked.connect(self._toggle_pin)
 
+        self._player_settings_btn = NusaIconButton("settings", size=22, parent=self._player_body)
+        self._player_settings_btn.setToolTip("Configuración y Acerca de BentoBar")
+        self._player_settings_btn.clicked.connect(self.settings_requested.emit)
+
         hdr_inline.addWidget(self._player_hdr_dot)
         hdr_inline.addWidget(self._player_hdr_datetime)
         hdr_inline.addStretch(1)
         hdr_inline.addWidget(self._player_bell_btn)
         hdr_inline.addWidget(self._audio_btn)
         hdr_inline.addWidget(self._player_detect_btn)
+        hdr_inline.addWidget(self._player_settings_btn)
         hdr_inline.addWidget(self._player_pin_btn)
         info_col.addLayout(hdr_inline)
 
@@ -703,8 +738,13 @@ class NusaNotchWindow(QWidget):
         # Hover-expanding bottom page indicator pill (dots -> icons)
         self._page_dock = PageDotDockWidget(num_pages=5, parent=self._carousel_wrap)
         self._page_dock.page_selected.connect(self._select_carousel_page)
-        self._page_dock.settings_clicked.connect(self.audio_bridge_requested.emit)
+        self._page_dock.settings_clicked.connect(self.settings_requested.emit)
         cw_lay.addWidget(self._page_dock)
+
+        # Transient click-through Sakura petal overlay (0% CPU at rest)
+        self._petal_overlay = SakuraPetalOverlay(self)
+        self._petal_overlay.setGeometry(self.rect())
+        self._petal_overlay.hide()
 
         self._carousel_wrap.hide()
         root.addWidget(self._carousel_wrap)
@@ -847,6 +887,12 @@ class NusaNotchWindow(QWidget):
         self._mixer_refresh_timer.setInterval(1500)
         self._mixer_refresh_timer.timeout.connect(self._refresh_mixer_if_open)
 
+        # Low-frequency fullscreen / gaming watcher (documented Win32 API, no hooks)
+        self._fs_timer = QTimer(self)
+        self._fs_timer.setInterval(1500)
+        self._fs_timer.timeout.connect(self._check_fullscreen_state)
+        self._fs_timer.start()
+
     # ---- Public API ----
 
     def stop_watchers(self) -> None:
@@ -870,7 +916,6 @@ class NusaNotchWindow(QWidget):
         s = self._scale
         d_hdr = max(8, int(round(11 * s)))
         d_p = max(8, int(round(10 * s)))
-        d_mini = max(8, int(round(11 * s)))
         bw = max(1.5, round(2.0 * s, 1))
         self._hdr_dot.setFixedSize(d_hdr, d_hdr)
         self._hdr_dot.setStyleSheet(
@@ -882,10 +927,7 @@ class NusaNotchWindow(QWidget):
             f"background-color: {self._hdr_dot_bg}; border: {bw}px solid {self._hdr_dot_border}; "
             f"border-radius: {d_p // 2}px;"
         )
-        self._mini_dot.setFixedSize(d_mini, d_mini)
-        self._mini_dot.setStyleSheet(
-            f"background-color: #253042; border: {bw}px solid #4880C8; border-radius: {d_mini // 2}px;"
-        )
+        self._mini_dot.setScale(s)
 
     def _apply_scale_metrics(self, immediate: bool = False) -> None:
         geo = self._target_screen_geometry()
@@ -922,12 +964,13 @@ class NusaNotchWindow(QWidget):
         self._root_layout.setContentsMargins(pad_x, 0, pad_x, pad_bot)
 
         # Collapsed bar
+        tok = get_theme_manager().tokens
         self._collapsed_bar.setFixedHeight(self.COLLAPSED_H)
         mini_cov = int(round(21 * s))
         self._mini_cover.setFixedSize(mini_cov, mini_cov)
         self._mini_cover.setRadius(int(round(5 * s)))
         self._mini_clock.setStyleSheet(
-            f"color: #FFFFFF; font-family: 'Segoe UI'; font-size: {round(14.5 * s, 1)}px; font-weight: 700;"
+            f"color: {tok.text_primary}; font-family: {FONT_CSS_STACK}; font-size: {round(14.5 * s, 1)}px; font-weight: 700;"
         )
         self._mini_eq.setFixedSize(int(round(18 * s)), int(round(14 * s)))
 
@@ -936,14 +979,13 @@ class NusaNotchWindow(QWidget):
         peek_cov = int(round(48 * s))
         self._peek_cover.setFixedSize(peek_cov, peek_cov)
         self._peek_cover.setRadius(int(round(10 * s)))
-        pf_t = QFont("Segoe UI")
-        pf_t.setPointSizeF(13.0 * s)
-        pf_t.setWeight(QFont.Weight.Bold)
+        pf_t = make_font(13.0 * s, QFont.Weight.Bold)
         self._peek_title.setCustomFont(pf_t)
+        self._peek_title.setTextColor(QColor(tok.text_primary))
         self._peek_title.setMinimumHeight(int(round(22 * s)))
-        pf_a = QFont("Segoe UI")
-        pf_a.setPointSizeF(10.5 * s)
+        pf_a = make_font(10.5 * s, QFont.Weight.Normal)
         self._peek_artist.setCustomFont(pf_a)
+        self._peek_artist.setTextColor(QColor(tok.text_secondary))
         self._peek_artist.setMinimumHeight(int(round(18 * s)))
         self._peek_eq.setFixedSize(int(round(22 * s)), int(round(16 * s)))
 
@@ -954,7 +996,7 @@ class NusaNotchWindow(QWidget):
         # Standalone notifications header
         self._header_bar.setFixedHeight(int(round(32 * s)))
         self._hdr_datetime.setStyleSheet(
-            f"color: #ECECF3; font-family: 'Segoe UI'; font-size: {round(13.0 * s, 1)}px; font-weight: 600;"
+            f"color: {tok.text_primary}; font-family: {FONT_CSS_STACK}; font-size: {round(13.0 * s, 1)}px; font-weight: 600;"
         )
         for btn in (self._bell_btn, self._detect_btn, self._pin_btn):
             btn.setScale(s)
@@ -972,7 +1014,7 @@ class NusaNotchWindow(QWidget):
         self._player_layout.setSpacing(int(round(9 * s)))
         self._top_row.setSpacing(int(round(12 * s)))
         self._info_col.setSpacing(int(round(2 * s)))
-        self._hdr_inline.setSpacing(int(round(5 * s)))
+        self._hdr_inline.setSpacing(int(round(4 * s)))
         self._title_row.setSpacing(int(round(6 * s)))
         self._prog_row.setSpacing(int(round(8 * s)))
         self._ctrl_row.setSpacing(int(round(6 * s)))
@@ -982,30 +1024,30 @@ class NusaNotchWindow(QWidget):
         self._cover.setRadius(int(round(14 * s)))
 
         self._player_hdr_datetime.setStyleSheet(
-            f"color: #ECECF3; font-family: 'Segoe UI'; font-size: {round(12.5 * s, 1)}px; font-weight: 500;"
+            f"color: {tok.text_primary}; font-family: {FONT_CSS_STACK}; font-size: {round(12.0 * s, 1)}px; font-weight: 500;"
         )
         for btn in (
             self._player_bell_btn,
             self._audio_btn,
             self._player_detect_btn,
+            self._player_settings_btn,
             self._player_pin_btn,
             self._like_btn,
         ):
             btn.setScale(s)
 
-        tf = QFont("Segoe UI")
-        tf.setPointSizeF(14.0 * s)
-        tf.setWeight(QFont.Weight.Bold)
+        tf = make_font(14.0 * s, QFont.Weight.Bold)
         self._title_lbl.setCustomFont(tf)
+        self._title_lbl.setTextColor(QColor(tok.text_primary))
         self._title_lbl.setMinimumHeight(int(round(23 * s)))
 
-        af = QFont("Segoe UI")
-        af.setPointSizeF(11.0 * s)
+        af = make_font(11.0 * s, QFont.Weight.Normal)
         self._artist_lbl.setCustomFont(af)
+        self._artist_lbl.setTextColor(QColor(tok.text_secondary))
         self._artist_lbl.setMinimumHeight(int(round(18 * s)))
 
         t_style = (
-            f"color: #8E8E9E; font-family: 'Segoe UI'; font-size: {round(11.0 * s, 1)}px; font-weight: 600;"
+            f"color: {tok.text_muted}; font-family: {FONT_CSS_STACK}; font-size: {round(11.0 * s, 1)}px; font-weight: 600;"
         )
         self._elapsed_lbl.setStyleSheet(t_style)
         self._elapsed_lbl.setFixedWidth(int(round(38 * s)))
@@ -1032,18 +1074,18 @@ class NusaNotchWindow(QWidget):
         self._detect_pill.setStyleSheet(
             f"""
             QPushButton {{
-                background-color: rgba(255, 255, 255, 0.08);
-                color: #DCDCE6;
-                border: 1px solid rgba(255, 255, 255, 0.08);
+                background-color: {tok.surface_elevated};
+                color: {tok.text_primary};
+                border: 1px solid {tok.border_subtle};
                 border-radius: {pill_h // 2}px;
                 padding: 0 {int(round(13 * s))}px;
-                font-family: 'Segoe UI';
+                font-family: {FONT_CSS_STACK};
                 font-size: {round(11.0 * s, 1)}px;
                 font-weight: 600;
             }}
             QPushButton:hover {{
-                background-color: rgba(255, 255, 255, 0.16);
-                color: #FFFFFF;
+                background-color: {tok.surface_hover};
+                border-color: {tok.border};
             }}
             """
         )
@@ -1054,6 +1096,7 @@ class NusaNotchWindow(QWidget):
         self._apply_dot_styles()
 
         self.setFixedSize(self.CANVAS_W, self.CANVAS_H)
+        self._petal_overlay.setGeometry(0, 0, self.CANVAS_W, self.CANVAS_H)
         self._place_fixed_canvas()
         if immediate:
             self._apply_state_immediate(self._state)
@@ -1121,8 +1164,102 @@ class NusaNotchWindow(QWidget):
     def set_suppress_toasts_checked(self, checked: bool) -> None:
         self._notif_center.setSuppressChecked(checked)
 
+    def _on_theme_changed(self, _tokens=None) -> None:
+        self.apply_theme()
+        if self._should_spawn_petals():
+            self._petal_overlay.trigger(self.CANVAS_W / 2.0, min(self._cur_h, 48.0), count=3)
+
+    def apply_theme(self) -> None:
+        tok = get_theme_manager().tokens
+        self._apply_scale_metrics(immediate=False)
+        self._update_banner.setScale(self._scale)
+        self._mini_dot.update()
+        self._cover.update()
+        self._mini_cover.update()
+        self._peek_cover.update()
+        self._progress_bar.update()
+        self._page_dock.update()
+        self._update_track_ui()
+        self.update()
+
+    def _should_spawn_petals(self) -> bool:
+        return (
+            self._sakura_petals_enabled
+            and self._animations_enabled
+            and not self._reduced_motion
+            and not is_windows_reduced_motion()
+            and self._performance_mode != "LowPower"
+            and not (self._reduce_effects_in_games and self._fullscreen_active)
+            and self.isVisible()
+        )
+
+    def apply_app_config(self, cfg: AppConfig) -> None:
+        """Apply persisted Sakura Edition settings live without restarting."""
+        self._clock_24h = cfg.clock_24h
+        self._clock_show_seconds = cfg.clock_show_seconds
+        self._clock_show_date = cfg.clock_show_date
+        self._clock_show_weekday = cfg.clock_show_weekday
+        self._clock_timer.setInterval(1000 if self._clock_show_seconds else 2000)
+        self._show_brand_icon = bool(cfg.show_brand_icon)
+        self._animations_enabled = bool(cfg.animations_enabled)
+        self._animation_speed = max(0.5, min(2.0, float(cfg.animation_speed)))
+        self._sakura_petals_enabled = bool(cfg.sakura_petals)
+        self._equalizer_enabled = bool(cfg.equalizer_enabled)
+        self._reduced_motion = bool(cfg.reduced_motion)
+        self._hover_expand_timer.setInterval(max(0, min(600, int(cfg.hover_delay_ms))))
+        self._lyrics_enabled = bool(cfg.lyrics_enabled)
+        self._lyrics_btn.setVisible(self._lyrics_enabled)
+        self._lyrics_widget.setDisplayMode(cfg.lyrics_display_mode)
+        self._lyrics_widget.setAlignmentMode(cfg.lyrics_alignment)
+        self._lyrics_widget.setFontSizePx(cfg.lyrics_font_size)
+        self._notif_duration_sec = max(2, min(20, int(cfg.notif_duration_sec)))
+        self._toast_hide_timer.setInterval(self._notif_duration_sec * 1000)
+        self._toast_banner.setHideContent(cfg.notif_hide_content)
+        self._notif_center.setHideContent(cfg.notif_hide_content)
+        self._notif_muted_apps = {a.lower() for a in cfg.notif_muted_apps if a.strip()}
+        self._performance_mode = cfg.performance_mode
+        self._hide_in_fullscreen = bool(cfg.hide_in_fullscreen)
+        self._reduce_effects_in_games = bool(cfg.reduce_effects_in_games)
+        self._pause_hidden_animations = bool(cfg.pause_hidden_animations)
+        self._mini_dot.setEqualizerEnabled(self._equalizer_enabled)
+        self._petal_overlay.setEnabled(self._should_spawn_petals())
+        self.set_notch_scale(cfg.notch_scale)
+        self.set_monitor_index(cfg.monitor_index)
+        self.set_auto_hide_minutes(cfg.auto_hide_minutes)
+        self.set_auto_hide_on_browser(cfg.auto_hide_on_browser)
+        self.set_pinned(cfg.pinned)
+        self._update_visible_panels()
+        self._update_clock()
+
+    def _check_fullscreen_state(self) -> None:
+        if not self._hide_in_fullscreen and not self._reduce_effects_in_games:
+            self._fullscreen_active = False
+            if self._hidden_by_fullscreen:
+                self._hidden_by_fullscreen = False
+                self.show()
+            return
+        geo = self._target_screen_geometry()
+        try:
+            hwnd = int(self.winId())
+        except Exception:
+            hwnd = 0
+        fs = is_fullscreen_app_active(
+            (geo.x(), geo.y(), geo.x() + geo.width(), geo.y() + geo.height()), own_hwnd=hwnd
+        )
+        self._fullscreen_active = fs
+        if self._hide_in_fullscreen:
+            if fs and self.isVisible() and not self._hidden_by_fullscreen:
+                self._hidden_by_fullscreen = True
+                self._viz_timer.stop()
+                self.hide()
+            elif not fs and self._hidden_by_fullscreen:
+                self._hidden_by_fullscreen = False
+                self.show()
+                self._ensure_viz_timer()
+
     def set_phone_audio_status(self, mode: str, state: str, label: str) -> None:
-        self._audio_btn.setDotColor("#5CE1A6" if state == "connected" else None)
+        tok = get_theme_manager().tokens
+        self._audio_btn.setDotColor(tok.success if state == "connected" else None)
         mode_txt = {"usb": "USB-C", "bluetooth": "Bluetooth", "off": "Desactivado"}.get(mode, mode)
         self._audio_btn.setToolTip(f"Audio del celular ({mode_txt}): {label}")
 
@@ -1255,6 +1392,10 @@ class NusaNotchWindow(QWidget):
 
     def show_notification_toast(self, item: NotificationItem) -> None:
         """Pop open a wide momentary banner when a Windows notification arrives."""
+        if item.app_id != "BentoBar.Update" and self._notif_muted_apps:
+            hay = f"{item.app_name} {item.app_id}".lower()
+            if any(m in hay for m in self._notif_muted_apps):
+                return
         self._mark_activity()
         self._music_peek_timer.stop()
         self._toast_banner.setNotification(item)
@@ -1269,7 +1410,7 @@ class NusaNotchWindow(QWidget):
         ):
             return
         self.set_state(NotchState.NOTIFICATION_TOAST)
-        self._toast_hide_timer.start()
+        self._toast_hide_timer.start(self._notif_duration_sec * 1000)
 
     def set_notifications(self, items: list[NotificationItem], unread_count: int) -> None:
         self._unread_count = unread_count
@@ -1359,6 +1500,8 @@ class NusaNotchWindow(QWidget):
         self._hidden_by_browser = False
         if self._state in (NotchState.HIDDEN_STUB, NotchState.COLLAPSED, NotchState.MUSIC_PEEK):
             self.set_state(NotchState.EXPANDED)
+            if self._should_spawn_petals():
+                self._petal_overlay.trigger(self.CANVAS_W / 2.0, 26.0, count=2)
 
     def collapse(self) -> None:
         self._toast_hide_timer.stop()
@@ -1380,16 +1523,24 @@ class NusaNotchWindow(QWidget):
         return self._has_active_track() and self._track.playback_state == PlaybackState.PLAYING
 
     def _ensure_viz_timer(self) -> None:
+        if self._pause_hidden_animations and not self.isVisible():
+            return
+        if not self._equalizer_enabled and self._state != NotchState.HIDDEN_STUB:
+            return
         if self._visualizer.isAnimating() and not self._viz_timer.isActive():
             self._viz_timer.start()
 
     def _tick_visualizer(self) -> None:
+        if self._pause_hidden_animations and not self.isVisible():
+            self._viz_timer.stop()
+            return
         self._visualizer.stepFrame()
         playing = self._is_music_playing()
-        anim_active = playing or self._visualizer._rms > 0.0022
+        anim_active = self._equalizer_enabled and (playing or self._visualizer._rms > 0.0022)
         bars4 = self._visualizer.sampleBars(4)
         self._mini_eq.setLevels(bars4, anim_active)
         self._peek_eq.setLevels(bars4, anim_active)
+        self._mini_dot.setLevels(bars4, playing and self._equalizer_enabled)
         if self._state == NotchState.HIDDEN_STUB:
             self.update()
         if not self._visualizer.isAnimating():
@@ -1432,7 +1583,10 @@ class NusaNotchWindow(QWidget):
         return NotchState.COLLAPSED
 
     def _collapsed_target_width_px(self) -> int:
-        w = self.COLLAPSED_ACTIVE_W if self._has_active_track() else self.COLLAPSED_IDLE_W
+        if self._show_brand_icon:
+            w = self.COLLAPSED_IDLE_W
+        else:
+            w = self.COLLAPSED_ACTIVE_W if self._has_active_track() else self.COLLAPSED_IDLE_W
         if self._unread_count > 0:
             w += 54 if self._unread_count >= 10 else 46
         return int(w)
@@ -1525,9 +1679,9 @@ class NusaNotchWindow(QWidget):
         self._mixer_container.setVisible(s == NotchState.VOLUME_MIXER)
 
         active = self._has_active_track()
-        self._mini_dot.setVisible(not active)
-        self._mini_cover.setVisible(active)
-        self._mini_eq.setVisible(active)
+        self._mini_dot.setVisible(self._show_brand_icon or not active)
+        self._mini_cover.setVisible(active and not self._show_brand_icon)
+        self._mini_eq.setVisible(active and self._equalizer_enabled and not self._show_brand_icon)
 
     def _apply_state_immediate(self, state: NotchState) -> None:
         self._state = state
@@ -1540,6 +1694,22 @@ class NusaNotchWindow(QWidget):
 
     def _set_targets_for_state(self, state: NotchState) -> None:
         self._target_w, self._target_h, self._target_br, self._target_ear = self._target_metrics_for_state(state)
+        if (
+            not self._animations_enabled
+            or self._reduced_motion
+            or is_windows_reduced_motion()
+            or self._performance_mode == "LowPower"
+        ):
+            self._physics_timer.stop()
+            self._cur_w, self._cur_h, self._cur_br, self._cur_ear = (
+                self._target_w,
+                self._target_h,
+                self._target_br,
+                self._target_ear,
+            )
+            self._sync_pill_host_rect()
+            self.update()
+            return
         self._last_anim_mono = time.monotonic()
         if not self._physics_timer.isActive():
             self._physics_timer.start()
@@ -1550,7 +1720,7 @@ class NusaNotchWindow(QWidget):
         self._last_anim_mono = now
 
         expanding = (self._target_w * self._target_h) > (self._cur_w * self._cur_h)
-        speed = 16.5 if expanding else 13.5
+        speed = (16.5 if expanding else 13.5) * self._animation_speed
         alpha = 1.0 - math.exp(-speed * dt)
 
         self._cur_w += (self._target_w - self._cur_w) * alpha
@@ -1659,19 +1829,28 @@ class NusaNotchWindow(QWidget):
     def _update_clock(self) -> None:
         now = datetime.now()
         if self._clock_24h:
-            time_str = now.strftime("%H:%M")
+            time_str = now.strftime("%H:%M:%S" if self._clock_show_seconds else "%H:%M")
         else:
             hour = now.hour % 12 or 12
             ampm = "AM" if now.hour < 12 else "PM"
-            time_str = f"{hour}:{now.minute:02d} {ampm}"
+            if self._clock_show_seconds:
+                time_str = f"{hour}:{now.minute:02d}:{now.second:02d} {ampm}"
+            else:
+                time_str = f"{hour}:{now.minute:02d} {ampm}"
 
         self._mini_clock.setText(time_str)
         day_name = _DAYS_ES[now.weekday()]
         month_name = _MONTHS_ES[now.month - 1]
-        full_dt = f"{day_name} {now.day} {month_name} {now.year}  {time_str}"
+        date_parts: list[str] = []
+        if self._clock_show_weekday:
+            date_parts.append(day_name)
+        if self._clock_show_date:
+            date_parts.append(f"{now.day} {month_name}")
+        prefix = " ".join(date_parts)
+        full_dt = f"{prefix} {now.year}  {time_str}".strip()
         self._hdr_datetime.setText(full_dt)
         self._player_hdr_datetime.setText(
-            f"{day_name} {now.day} {month_name}  <b>{time_str}</b>"
+            f"{prefix}  <b>{time_str}</b>".strip()
         )
 
         # Auto-wake from hidden stub when hour changes (unless browser tabs sit behind notch)
@@ -1711,8 +1890,9 @@ class NusaNotchWindow(QWidget):
             self._source_badge.setVisible(bool(t.source_label))
             self._player_source_badge.setText(t.source_label or "")
             self._cover.setToolTip(t.source_label or "")
-            self._hdr_dot_bg = "#10281E"
-            self._hdr_dot_border = "#5CE1A6" if t.playback_state == PlaybackState.PLAYING else "#E5B55C"
+            tok = get_theme_manager().tokens
+            self._hdr_dot_bg = tok.surface_elevated
+            self._hdr_dot_border = tok.success if t.playback_state == PlaybackState.PLAYING else tok.warning
             self._apply_dot_styles()
             self._play_btn.setIconName(
                 "pause" if t.playback_state == PlaybackState.PLAYING else "play"
@@ -1734,8 +1914,9 @@ class NusaNotchWindow(QWidget):
             self._source_badge.hide()
             self._player_source_badge.setText("")
             self._cover.setToolTip("")
-            self._hdr_dot_bg = "#1B2838"
-            self._hdr_dot_border = "#4C88D0"
+            tok = get_theme_manager().tokens
+            self._hdr_dot_bg = tok.surface_elevated
+            self._hdr_dot_border = tok.accent
             self._apply_dot_styles()
             self._play_btn.setIconName("play")
             self._like_btn.hide()
@@ -1972,16 +2153,20 @@ class NusaNotchWindow(QWidget):
             return
         super().keyPressEvent(event)
 
-    # ---- Signature NUSA Notch Painting ----
+    # ---- Signature Sakura Edition Notch Painting ----
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        tm = get_theme_manager()
+        tok = tm.tokens
+        opacity = tm.opacity
 
         w = self._cur_w
         h = self._cur_h
         ear = self._cur_ear
-        br = min(self._cur_br, max(2.0, (h - 2.0) * 0.65))
+        target_br = float(tm.corner_radius) if self._state not in (NotchState.HIDDEN_STUB, NotchState.COLLAPSED) else self._cur_br
+        br = min(target_br, max(2.0, (h - 2.0) * 0.65))
         left = (self.CANVAS_W - w) / 2.0
         right = left + w
 
@@ -2002,12 +2187,12 @@ class NusaNotchWindow(QWidget):
 
         painter.setPen(Qt.PenStyle.NoPen)
         bg_grad = QLinearGradient(0.0, 0.0, 0.0, max(1.0, h))
-        bg_grad.setColorAt(0.0, QColor("#0D0E13"))
-        bg_grad.setColorAt(1.0, QColor("#07070A"))
+        bg_grad.setColorAt(0.0, qcolor_alpha(tok.surface if tok.is_dark else tok.background, opacity))
+        bg_grad.setColorAt(1.0, qcolor_alpha(tok.background, opacity))
         painter.setBrush(bg_grad)
         painter.drawPath(path)
 
-        # Delicate Apple hairline glass rim
+        # Delicate hairline glass rim tinted by theme border token
         border = QPainterPath()
         start_y = min(ear, h * 0.6)
         border.moveTo(left + ear + 0.5, start_y)
@@ -2016,11 +2201,12 @@ class NusaNotchWindow(QWidget):
         border.lineTo(right - ear - br, h - 0.5)
         border.quadTo(right - ear - 0.5, h - 0.5, right - ear - 0.5, h - br)
         border.lineTo(right - ear - 0.5, start_y)
-        painter.setPen(QPen(QColor(255, 255, 255, 34 if self._state == NotchState.HIDDEN_STUB else 30), 1.0))
+        rim_alpha = 0.85 if tok.is_high_contrast else (0.55 if tok.is_dark else 0.90)
+        painter.setPen(QPen(qcolor_alpha(tok.border if self._state == NotchState.HIDDEN_STUB else tok.border_subtle, rim_alpha), 1.0))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawPath(border)
 
-        # Tiny glowing indicator line OR minimalist wave inside the hidden stub
+        # Tiny Sakura indicator line OR minimalist wave inside the hidden stub
         if self._state == NotchState.HIDDEN_STUB or h <= 16.0:
             if self._is_music_playing() or (self._state == NotchState.HIDDEN_STUB and self._visualizer.isAnimating()):
                 mini_bars = self._visualizer.sampleBars(11)
@@ -2038,8 +2224,7 @@ class NusaNotchWindow(QWidget):
                     bh = max(2.0, max_bh * clamped)
                     x = start_x + i * (bar_w + gap)
                     y = base_y - bh
-                    alpha = min(255, int(190 + 65 * clamped))
-                    painter.setBrush(QColor(255, 255, 255, alpha))
+                    painter.setBrush(qcolor_alpha(tok.accent, 0.72 + 0.28 * clamped))
                     painter.drawRoundedRect(QRectF(x, y, bar_w, bh), 1.0, 1.0)
 
                 if self._unread_count > 0:
@@ -2051,7 +2236,11 @@ class NusaNotchWindow(QWidget):
                 pill_w = min(26.0, max(12.0, (w - 2 * ear) * 0.45))
                 px = (self.CANVAS_W - pill_w) / 2.0
                 py = max(2.0, h - 4.0)
-                ind_color = QColor(self._unread_accent_color) if self._unread_count > 0 else QColor(255, 255, 255, 115)
+                ind_color = (
+                    QColor(self._unread_accent_color)
+                    if self._unread_count > 0
+                    else qcolor_alpha(tok.accent, 0.72)
+                )
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(ind_color)
                 painter.drawRoundedRect(QRectF(px, py, pill_w, 2.2), 1.1, 1.1)

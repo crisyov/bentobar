@@ -18,6 +18,8 @@ from PySide6.QtWidgets import (
 )
 
 from src.sources.adb_source import AdbSource
+from src.theme import build_dialog_qss, get_theme_manager
+from src.utils.resources import apply_win11_window_style, get_app_icon
 
 
 class AdbConnectDialog(QDialog):
@@ -37,30 +39,12 @@ class AdbConnectDialog(QDialog):
         self._result_signal.connect(self._on_adb_result)
         self._usb_status_signal.connect(self._on_usb_status)
 
-        self.setWindowTitle("Conexión Celular (USB / ADB)")
+        self.setWindowTitle("Conexión Celular (USB / ADB) — BentoBar")
+        self.setWindowIcon(get_app_icon())
         self.setFixedWidth(440)
-        self.setStyleSheet(
-            """
-            QDialog { background-color: #111115; color: #F2F2F7; font-family: 'Segoe UI'; }
-            QLabel { color: #D4D4DC; font-size: 12px; }
-            QFrame#card {
-                background-color: #18181E; border: 1px solid #2A2A34; border-radius: 10px;
-            }
-            QLineEdit {
-                background-color: #1C1C22; color: #FFFFFF;
-                border: 1px solid #2E2E38; border-radius: 8px;
-                padding: 7px 10px; font-size: 12px;
-            }
-            QLineEdit:focus { border-color: #5CE1A6; }
-            QPushButton {
-                background-color: #25252D; color: #FFFFFF;
-                border: none; border-radius: 8px; padding: 7px 14px; font-size: 12px;
-            }
-            QPushButton:hover { background-color: #32323D; }
-            QPushButton#primary { background-color: #2B8A63; font-weight: 600; }
-            QPushButton#primary:hover { background-color: #34A476; }
-            """
-        )
+        tok = get_theme_manager().tokens
+        self.setStyleSheet(build_dialog_qss(tok))
+        apply_win11_window_style(int(self.winId()), dark=tok.is_dark, mica=True)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 18, 18, 18)
@@ -74,7 +58,7 @@ class AdbConnectDialog(QDialog):
         ul.setSpacing(8)
 
         usb_title = QLabel("Conexión por cable USB (Recomendada en oficina)", usb_card)
-        usb_title.setStyleSheet("color: #FFFFFF; font-size: 13px; font-weight: 600;")
+        usb_title.setStyleSheet(f"color: {tok.text_primary}; font-size: 13px; font-weight: 600;")
         ul.addWidget(usb_title)
 
         steps = QLabel(
@@ -84,7 +68,7 @@ class AdbConnectDialog(QDialog):
             usb_card,
         )
         steps.setWordWrap(True)
-        steps.setStyleSheet("color: #A0A0AE; font-size: 11.5px;")
+        steps.setStyleSheet(f"color: {tok.text_muted}; font-size: 11.5px;")
         ul.addWidget(steps)
 
         usb_row = QHBoxLayout()
@@ -100,7 +84,7 @@ class AdbConnectDialog(QDialog):
 
         # ---- Optional Wi-Fi ADB Section ----
         wifi_title = QLabel("Opcional: ADB por Wi-Fi (si tu red permite conexión local)")
-        wifi_title.setStyleSheet("color: #B4B4C0; font-size: 12px; font-weight: 600;")
+        wifi_title.setStyleSheet(f"color: {tok.text_secondary}; font-size: 12px; font-weight: 600;")
         layout.addWidget(wifi_title)
 
         pair_row = QHBoxLayout()
@@ -170,13 +154,14 @@ class AdbConnectDialog(QDialog):
         threading.Thread(target=worker, daemon=True).start()
 
     def _on_usb_status(self, state: str, msg: str) -> None:
+        tok = get_theme_manager().tokens
         color_map = {
-            "connected": "#5CE1A6",
-            "unauthorized": "#F4C259",
-            "disconnected": "#A0A0AE",
-            "error": "#FF6B6B",
+            "connected": tok.success,
+            "unauthorized": tok.warning,
+            "disconnected": tok.text_muted,
+            "error": tok.error,
         }
-        color = color_map.get(state, "#D4D4DC")
+        color = color_map.get(state, tok.text_secondary)
         self._usb_status_lbl.setStyleSheet(f"color: {color}; font-size: 11.5px; font-weight: 600;")
         self._usb_status_lbl.setText(msg)
 

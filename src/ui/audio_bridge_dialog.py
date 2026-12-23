@@ -17,7 +17,8 @@ from PySide6.QtWidgets import (
 )
 
 from src.sources.phone_audio_manager import PhoneAudioManager
-from src.ui.tray import _create_tray_icon
+from src.theme import build_dialog_qss, get_theme_manager
+from src.utils.resources import apply_win11_window_style, get_app_icon
 
 
 class PhoneAudioDialog(QDialog):
@@ -34,37 +35,12 @@ class PhoneAudioDialog(QDialog):
         super().__init__(parent)
         self._manager = manager
         self.setWindowTitle("Audio del celular en PC — BentoBar")
-        self.setWindowIcon(_create_tray_icon())
+        self.setWindowIcon(get_app_icon())
         self.setMinimumWidth(510)
         self.resize(520, 390)
-        self.setStyleSheet(
-            """
-            QDialog { background-color: #111115; color: #F2F2F7; font-family: 'Segoe UI'; }
-            QLabel { color: #D4D4DC; font-size: 12px; }
-            QFrame#card {
-                background-color: #18181E; border: 1px solid #2A2A34; border-radius: 12px;
-            }
-            QComboBox {
-                background-color: #1C1C22; color: #FFFFFF;
-                border: 1px solid #2E2E38; border-radius: 8px;
-                padding: 6px 10px; font-size: 12px; min-height: 22px;
-            }
-            QComboBox QAbstractItemView {
-                background-color: #1C1C22; color: #FFFFFF;
-                selection-background-color: #2B8A63;
-            }
-            QPushButton {
-                background-color: #25252D; color: #FFFFFF;
-                border: none; border-radius: 8px; padding: 8px 14px; font-size: 12px;
-            }
-            QPushButton:hover { background-color: #32323D; }
-            QPushButton:disabled { background-color: #1B1B22; color: #666674; }
-            QPushButton#primary { background-color: #2B8A63; font-weight: 600; }
-            QPushButton#primary:hover { background-color: #34A476; }
-            QPushButton#danger { background-color: #5C2830; color: #FFD6DA; }
-            QPushButton#danger:hover { background-color: #76333D; }
-            """
-        )
+        tok = get_theme_manager().tokens
+        self.setStyleSheet(build_dialog_qss(tok))
+        apply_win11_window_style(int(self.winId()), dark=tok.is_dark, mica=True)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 18, 18, 18)
@@ -87,7 +63,7 @@ class PhoneAudioDialog(QDialog):
         ul.setSpacing(6)
 
         usb_title = QLabel("Cable USB-C directo (Recomendado · Sin Bluetooth)", usb_card)
-        usb_title.setStyleSheet("color: #FFFFFF; font-size: 13px; font-weight: 700;")
+        usb_title.setStyleSheet(f"color: {tok.text_primary}; font-size: 13px; font-weight: 700;")
         ul.addWidget(usb_title)
 
         usb_desc = QLabel(
@@ -96,7 +72,7 @@ class PhoneAudioDialog(QDialog):
             usb_card,
         )
         usb_desc.setWordWrap(True)
-        usb_desc.setStyleSheet("color: #A0A0AE; font-size: 11.5px;")
+        usb_desc.setStyleSheet(f"color: {tok.text_muted}; font-size: 11.5px;")
         ul.addWidget(usb_desc)
 
         usb_row = QHBoxLayout()
@@ -119,7 +95,7 @@ class PhoneAudioDialog(QDialog):
         bl.setSpacing(8)
 
         bt_title = QLabel("Receptor Bluetooth integrado (como Bluetooth Audio Receiver)", bt_card)
-        bt_title.setStyleSheet("color: #FFFFFF; font-size: 13px; font-weight: 700;")
+        bt_title.setStyleSheet(f"color: {tok.text_primary}; font-size: 13px; font-weight: 700;")
         bl.addWidget(bt_title)
 
         bt_desc = QLabel(
@@ -127,7 +103,7 @@ class PhoneAudioDialog(QDialog):
             bt_card,
         )
         bt_desc.setWordWrap(True)
-        bt_desc.setStyleSheet("color: #A0A0AE; font-size: 11.5px;")
+        bt_desc.setStyleSheet(f"color: {tok.text_muted}; font-size: 11.5px;")
         bl.addWidget(bt_desc)
 
         combo_row = QHBoxLayout()
@@ -194,18 +170,19 @@ class PhoneAudioDialog(QDialog):
         self._bt_combo.blockSignals(False)
 
     def refresh_status(self, mode: str, state: str, label: str) -> None:
+        tok = get_theme_manager().tokens
         color_map = {
-            "connected": "#5CE1A6",
-            "connecting": "#F4C259",
-            "waiting": "#60A5FA",
-            "error": "#FF6B6B",
-            "off": "#A0A0AE",
+            "connected": tok.success,
+            "connecting": tok.warning,
+            "waiting": tok.information,
+            "error": tok.error,
+            "off": tok.text_muted,
         }
-        col = color_map.get(state, "#D4D4DC")
+        col = color_map.get(state, tok.text_secondary)
         mode_name = {"usb": "USB-C", "bluetooth": "Bluetooth", "off": "Desactivado"}.get(mode, mode)
         self._banner.setText(f"Modo activo: {mode_name}  ·  {label}")
         self._banner.setStyleSheet(
-            f"background-color: #18181E; border: 1px solid {col}; border-radius: 10px; "
+            f"background-color: {tok.surface}; border: 1px solid {col}; border-radius: 10px; "
             f"padding: 10px 12px; color: {col}; font-size: 12.5px; font-weight: 600;"
         )
 

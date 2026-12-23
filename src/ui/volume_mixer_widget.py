@@ -17,26 +17,29 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from src.theme import FONT_CSS_STACK, get_theme_manager, rgba_css
 from src.ui.widgets import AppIconBadge, NusaIconButton
 from src.utils.volume import AppAudioSession, SystemVolumeController
 
-_SLIDER_STYLE_ACTIVE = """
-QSlider::groove:horizontal { height: 4px; background: rgba(255,255,255,0.14); border-radius: 2px; }
-QSlider::sub-page:horizontal { background: #FFFFFF; border-radius: 2px; }
-QSlider::handle:horizontal { background: #FFFFFF; width: 12px; height: 12px; margin: -4px 0; border-radius: 6px; }
-"""
 
-_SLIDER_STYLE_MUTED = """
-QSlider::groove:horizontal { height: 4px; background: rgba(255,255,255,0.10); border-radius: 2px; }
-QSlider::sub-page:horizontal { background: #666674; border-radius: 2px; }
-QSlider::handle:horizontal { background: #8E8E9E; width: 12px; height: 12px; margin: -4px 0; border-radius: 6px; }
-"""
-
-_SLIDER_STYLE_MASTER = """
-QSlider::groove:horizontal { height: 5px; background: rgba(255,255,255,0.14); border-radius: 2px; }
-QSlider::sub-page:horizontal { background: #5CE1A6; border-radius: 2px; }
-QSlider::handle:horizontal { background: #FFFFFF; width: 13px; height: 13px; margin: -4px 0; border-radius: 6px; }
-"""
+def _slider_styles() -> tuple[str, str, str]:
+    tok = get_theme_manager().tokens
+    active = f"""
+        QSlider::groove:horizontal {{ height: 4px; background: {rgba_css(tok.lavender, 0.30)}; border-radius: 2px; }}
+        QSlider::sub-page:horizontal {{ background: {tok.text_primary}; border-radius: 2px; }}
+        QSlider::handle:horizontal {{ background: {tok.text_primary}; width: 12px; height: 12px; margin: -4px 0; border-radius: 6px; }}
+    """
+    muted = f"""
+        QSlider::groove:horizontal {{ height: 4px; background: {rgba_css(tok.lavender, 0.20)}; border-radius: 2px; }}
+        QSlider::sub-page:horizontal {{ background: {tok.text_muted}; border-radius: 2px; }}
+        QSlider::handle:horizontal {{ background: {tok.text_muted}; width: 12px; height: 12px; margin: -4px 0; border-radius: 6px; }}
+    """
+    master = f"""
+        QSlider::groove:horizontal {{ height: 5px; background: {rgba_css(tok.lavender, 0.35)}; border-radius: 2px; }}
+        QSlider::sub-page:horizontal {{ background: {tok.accent}; border-radius: 2px; }}
+        QSlider::handle:horizontal {{ background: {tok.accent}; width: 13px; height: 13px; margin: -4px 0; border-radius: 6px; }}
+    """
+    return active, muted, master
 
 
 def _elide_label(lbl: QLabel, text: str, max_px: int) -> None:
@@ -83,10 +86,7 @@ class _AppVolumeRow(QFrame):
 
     def _build_ui(self, session: AppAudioSession) -> None:
         self.setFixedHeight(44)
-        self.setStyleSheet(
-            "QFrame { background: rgba(255,255,255,0.05); border-radius: 10px; border: none; }"
-            "QFrame:hover { background: rgba(255,255,255,0.08); }"
-        )
+        self._muted_visual = False
 
         row = QHBoxLayout(self)
         row.setContentsMargins(10, 4, 10, 4)
@@ -140,7 +140,6 @@ class _AppVolumeRow(QFrame):
 
         self._slider = QSlider(Qt.Orientation.Horizontal, self)
         self._slider.setRange(0, 100)
-        self._slider.setStyleSheet(_SLIDER_STYLE_ACTIVE)
         self._slider.setCursor(Qt.CursorShape.PointingHandCursor)
         self._slider.valueChanged.connect(self._on_slider_changed)
         row.addWidget(self._slider, 1)
@@ -148,17 +147,31 @@ class _AppVolumeRow(QFrame):
         self._pct_lbl = QLabel("100%", self)
         self._pct_lbl.setFixedWidth(34)
         self._pct_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self._pct_lbl.setStyleSheet(
-            "background: transparent; color: #B4B4C2; font-family: 'Segoe UI'; "
-            "font-size: 11px; font-weight: 600;"
-        )
         row.addWidget(self._pct_lbl)
+        self.applyTheme()
+
+    def applyTheme(self) -> None:
+        tok = get_theme_manager().tokens
+        active_s, muted_s, _ = _slider_styles()
+        self.setStyleSheet(
+            f"QFrame {{ background: {tok.surface_elevated}; border-radius: 10px; border: 1px solid {tok.border_subtle}; }}"
+            f"QFrame:hover {{ background: {tok.surface_hover}; }}"
+        )
+        self._name_lbl.setStyleSheet(
+            f"background: transparent; border: none; color: {tok.text_primary}; font-family: {FONT_CSS_STACK}; font-size: 12px; font-weight: 600;"
+        )
+        self._active_dot.setStyleSheet(f"background-color: {tok.accent}; border-radius: 3px; border: none;")
+        self._pct_lbl.setStyleSheet(
+            f"background: transparent; border: none; color: {tok.text_secondary}; font-family: {FONT_CSS_STACK}; font-size: 11px; font-weight: 600;"
+        )
+        self._slider.setStyleSheet(muted_s if self._muted_visual else active_s)
 
     def _on_slider_changed(self, value: int) -> None:
         self._pct_lbl.setText(f"{value}%")
-        is_muted = value == 0
-        self._mute_btn.setIconName("muted" if is_muted else "volume")
-        self._slider.setStyleSheet(_SLIDER_STYLE_MUTED if is_muted else _SLIDER_STYLE_ACTIVE)
+        self._muted_visual = value == 0
+        active_s, muted_s, _ = _slider_styles()
+        self._mute_btn.setIconName("muted" if self._muted_visual else "volume")
+        self._slider.setStyleSheet(muted_s if self._muted_visual else active_s)
         self.volume_changed.emit(self.session_key, value)
 
     def syncState(self, session: AppAudioSession) -> None:
@@ -170,12 +183,13 @@ class _AppVolumeRow(QFrame):
             return
 
         val = max(0, min(100, int(round(session.volume * 100))))
-        muted_visual = session.muted or val == 0
+        self._muted_visual = session.muted or val == 0
+        active_s, muted_s, _ = _slider_styles()
         self._slider.blockSignals(True)
         self._slider.setValue(val)
-        self._slider.setStyleSheet(_SLIDER_STYLE_MUTED if muted_visual else _SLIDER_STYLE_ACTIVE)
+        self._slider.setStyleSheet(muted_s if self._muted_visual else active_s)
         self._slider.blockSignals(False)
-        self._mute_btn.setIconName("muted" if muted_visual else "volume")
+        self._mute_btn.setIconName("muted" if self._muted_visual else "volume")
         self._pct_lbl.setText(f"{val}%")
 
 
@@ -204,86 +218,57 @@ class VolumeMixerWidget(QWidget):
         hdr = QHBoxLayout()
         hdr.setSpacing(6)
 
-        title = QLabel("Mezclador de volumen", self)
-        title.setStyleSheet(
-            "color: #FFFFFF; font-family: 'Segoe UI'; font-size: 13px; font-weight: 700;"
-        )
-
+        self._title_lbl = QLabel("Mezclador de volumen", self)
         self._device_lbl = QLabel("", self)
-        self._device_lbl.setStyleSheet(
-            "color: #8E8E9E; font-family: 'Segoe UI'; font-size: 11px;"
-        )
 
         self._refresh_btn = NusaIconButton("detect", size=22, parent=self)
         self._refresh_btn.setToolTip("Actualizar lista de aplicaciones")
         self._refresh_btn.clicked.connect(self.refresh)
 
-        hdr.addWidget(title)
+        hdr.addWidget(self._title_lbl)
         hdr.addSpacing(4)
         hdr.addWidget(self._device_lbl, 1)
         hdr.addWidget(self._refresh_btn)
         root.addLayout(hdr)
 
         # Master volume card
-        master_card = QFrame(self)
-        master_card.setFixedHeight(48)
-        master_card.setStyleSheet(
-            "QFrame { background: rgba(92,225,166,0.08); "
-            "border: 1px solid rgba(92,225,166,0.22); border-radius: 11px; }"
-        )
-        ml = QHBoxLayout(master_card)
+        self._master_card = QFrame(self)
+        self._master_card.setFixedHeight(48)
+        ml = QHBoxLayout(self._master_card)
         ml.setContentsMargins(10, 4, 10, 4)
         ml.setSpacing(8)
 
-        self._master_mute_btn = NusaIconButton("volume", size=26, parent=master_card)
+        self._master_mute_btn = NusaIconButton("volume", size=26, parent=self._master_card)
         self._master_mute_btn.setToolTip("Silenciar / activar volumen principal")
         self._master_mute_btn.clicked.connect(self._on_master_mute_clicked)
 
-        master_lbl = QLabel("Volumen principal", master_card)
-        master_lbl.setFixedWidth(116)
-        master_lbl.setStyleSheet(
-            "background: transparent; border: none; color: #FFFFFF; "
-            "font-family: 'Segoe UI'; font-size: 12px; font-weight: 700;"
-        )
+        self._master_lbl = QLabel("Volumen principal", self._master_card)
+        self._master_lbl.setFixedWidth(116)
 
-        self._master_slider = QSlider(Qt.Orientation.Horizontal, master_card)
+        self._master_slider = QSlider(Qt.Orientation.Horizontal, self._master_card)
         self._master_slider.setRange(0, 100)
-        self._master_slider.setStyleSheet(_SLIDER_STYLE_MASTER)
         self._master_slider.setCursor(Qt.CursorShape.PointingHandCursor)
         self._master_slider.valueChanged.connect(self._on_master_slider_changed)
 
-        self._master_pct_lbl = QLabel("100%", master_card)
+        self._master_pct_lbl = QLabel("100%", self._master_card)
         self._master_pct_lbl.setFixedWidth(36)
         self._master_pct_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self._master_pct_lbl.setStyleSheet(
-            "background: transparent; border: none; color: #5CE1A6; "
-            "font-family: 'Segoe UI'; font-size: 11.5px; font-weight: 700;"
-        )
 
         ml.addWidget(self._master_mute_btn)
-        ml.addWidget(master_lbl)
+        ml.addWidget(self._master_lbl)
         ml.addWidget(self._master_slider, 1)
         ml.addWidget(self._master_pct_lbl)
-        root.addWidget(master_card)
+        root.addWidget(self._master_card)
 
-        div = QWidget(self)
-        div.setFixedHeight(1)
-        div.setStyleSheet("background-color: rgba(255,255,255,0.08);")
-        root.addWidget(div)
+        self._div = QWidget(self)
+        self._div.setFixedHeight(1)
+        root.addWidget(self._div)
 
         # Scrollable per-app list
         self._scroll = QScrollArea(self)
         self._scroll.setWidgetResizable(True)
         self._scroll.setFrameShape(QFrame.Shape.NoFrame)
         self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._scroll.setStyleSheet(
-            """
-            QScrollArea { background: transparent; }
-            QScrollBar:vertical { background: transparent; width: 6px; margin: 2px 0; }
-            QScrollBar::handle:vertical { background: rgba(255,255,255,0.18); border-radius: 3px; min-height: 24px; }
-            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }
-            """
-        )
 
         self._list_host = QWidget()
         self._list_host.setStyleSheet("background: transparent;")
@@ -293,32 +278,59 @@ class VolumeMixerWidget(QWidget):
 
         self._empty_lbl = QLabel("No hay aplicaciones con audio activo.", self._list_host)
         self._empty_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._empty_lbl.setStyleSheet(
-            "color: rgba(255,255,255,0.48); font-size: 12px; padding: 36px 0;"
-        )
         self._list_layout.addWidget(self._empty_lbl)
         self._list_layout.addStretch(1)
 
         self._scroll.setWidget(self._list_host)
         root.addWidget(self._scroll, 1)
+        self._master_muted_visual = False
+        self.applyTheme()
+        get_theme_manager().theme_changed.connect(self.applyTheme)
+
+    def applyTheme(self, _tokens=None) -> None:
+        tok = get_theme_manager().tokens
+        _, muted_s, master_s = _slider_styles()
+        self._title_lbl.setStyleSheet(f"color: {tok.text_primary}; font-family: {FONT_CSS_STACK}; font-size: 13px; font-weight: 700;")
+        self._device_lbl.setStyleSheet(f"color: {tok.text_muted}; font-family: {FONT_CSS_STACK}; font-size: 11px;")
+        self._master_card.setStyleSheet(
+            f"QFrame {{ background: {rgba_css(tok.accent, 0.12)}; border: 1px solid {rgba_css(tok.accent, 0.34)}; border-radius: 12px; }}"
+        )
+        self._master_lbl.setStyleSheet(f"background: transparent; border: none; color: {tok.text_primary}; font-family: {FONT_CSS_STACK}; font-size: 12px; font-weight: 700;")
+        self._master_pct_lbl.setStyleSheet(f"background: transparent; border: none; color: {tok.accent}; font-family: {FONT_CSS_STACK}; font-size: 11.5px; font-weight: 700;")
+        self._master_slider.setStyleSheet(muted_s if self._master_muted_visual else master_s)
+        self._div.setStyleSheet(f"background-color: {tok.border_subtle};")
+        self._scroll.setStyleSheet(
+            f"""
+            QScrollArea {{ background: transparent; }}
+            QScrollBar:vertical {{ background: transparent; width: 6px; margin: 2px 0; }}
+            QScrollBar::handle:vertical {{ background: {rgba_css(tok.lavender, 0.38)}; border-radius: 3px; min-height: 24px; }}
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0px; }}
+            """
+        )
+        self._empty_lbl.setStyleSheet(f"color: {tok.text_muted}; font-size: 12px; padding: 36px 0;")
+        for row in self._rows.values():
+            row.applyTheme()
 
     def _on_master_slider_changed(self, value: int) -> None:
         self._ctrl.set_volume(value / 100.0)
         if value > 0 and self._ctrl.is_muted():
             self._ctrl.set_muted(False)
-        muted_visual = value == 0
-        self._master_mute_btn.setIconName("muted" if muted_visual else "volume")
-        self._master_slider.setStyleSheet(_SLIDER_STYLE_MUTED if muted_visual else _SLIDER_STYLE_MASTER)
+        self._master_muted_visual = value == 0
+        _, muted_s, master_s = _slider_styles()
+        self._master_mute_btn.setIconName("muted" if self._master_muted_visual else "volume")
+        self._master_slider.setStyleSheet(muted_s if self._master_muted_visual else master_s)
         self._master_pct_lbl.setText(f"{value}%")
         self.master_volume_changed.emit(value)
-        self.master_mute_changed.emit(muted_visual)
+        self.master_mute_changed.emit(self._master_muted_visual)
 
     def _on_master_mute_clicked(self) -> None:
         muted = self._ctrl.toggle_mute()
         if muted is None:
             return
+        self._master_muted_visual = muted
+        _, muted_s, master_s = _slider_styles()
         self._master_mute_btn.setIconName("muted" if muted else "volume")
-        self._master_slider.setStyleSheet(_SLIDER_STYLE_MUTED if muted else _SLIDER_STYLE_MASTER)
+        self._master_slider.setStyleSheet(muted_s if muted else master_s)
         self.master_mute_changed.emit(muted)
 
     def _on_app_volume_changed(self, session_key: str, value: int) -> None:
@@ -340,9 +352,11 @@ class VolumeMixerWidget(QWidget):
         if not self._master_slider.isSliderDown():
             m_val = max(0, min(100, int(round(self._ctrl.get_volume() * 100))))
             m_muted = self._ctrl.is_muted() or m_val == 0
+            self._master_muted_visual = m_muted
+            _, muted_s, master_s = _slider_styles()
             self._master_slider.blockSignals(True)
             self._master_slider.setValue(m_val)
-            self._master_slider.setStyleSheet(_SLIDER_STYLE_MUTED if m_muted else _SLIDER_STYLE_MASTER)
+            self._master_slider.setStyleSheet(muted_s if m_muted else master_s)
             self._master_slider.blockSignals(False)
             self._master_mute_btn.setIconName("muted" if m_muted else "volume")
             self._master_pct_lbl.setText(f"{m_val}%")
