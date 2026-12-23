@@ -478,14 +478,36 @@ def test_apple_ui_and_no_focus_steal() -> None:
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
     from src.models import QueueTrackItem
-    from src.ui.notch_window import NotchState, NusaNotchWindow
+    from src.ui.notch_window import NotchState, NusaNotchWindow, resolve_notch_scale
     from src.ui.queue_widget import QueueWidget
     from src.ui.widgets import NotchProgressBar, UpdateBannerWidget
 
+    assert resolve_notch_scale("small", 1920) == 1.00
+    assert resolve_notch_scale("medium", 1920) == 1.15
+    assert resolve_notch_scale("large", 1920) == 1.30
+    assert resolve_notch_scale("xlarge", 1920) == 1.50
+    assert resolve_notch_scale("auto", 1366) == 1.00
+    assert resolve_notch_scale("auto", 1920) == 1.08
+    assert resolve_notch_scale("auto", 2560) == 1.18
+
     _ = QApplication.instance() or QApplication([])
-    notch = NusaNotchWindow(auto_hide_on_browser=False)
+    notch = NusaNotchWindow(auto_hide_on_browser=False, notch_scale="small")
     try:
         assert bool(notch.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus)
+        assert not notch._visualizer.isVisible(), "Visualizer must stay hidden when expanded"
+        base_w = notch.EXPANDED_W
+        notch.set_notch_scale("large")
+        assert notch.EXPANDED_W >= base_w
+        notch.set_notch_scale("small")
+        assert notch.EXPANDED_W == notch.BASE_EXPANDED_W
+
+        assert notch._carousel.count() == 5
+        assert notch._carousel.currentIndex() == 0
+        notch._switch_carousel_page(1)
+        assert notch._carousel.currentIndex() == 1
+        notch._switch_carousel_page(-1)
+        assert notch._carousel.currentIndex() == 0
+
         pb = NotchProgressBar()
         pb.setSeekable(True)
         pb.setProgress(0.45)
@@ -509,7 +531,7 @@ def test_apple_ui_and_no_focus_steal() -> None:
         assert qw._count_lbl.text() == "2"
     finally:
         notch.stop_watchers()
-    print("[PASS] Apple-style UI, interactive scrubber, QueueWidget, UpdateBanner & WindowDoesNotAcceptFocus")
+    print("[PASS] Scaling, bouncy carousel, hover dock, minimized-only visualizer & no-focus")
 
 
 if __name__ == "__main__":

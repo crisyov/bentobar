@@ -57,6 +57,7 @@ class NusaTrayIcon(QSystemTrayIcon):
     audio_dialog_requested = Signal()
     source_mode_changed = Signal(str)
     clock_format_changed = Signal(bool)
+    notch_scale_changed = Signal(str)
     monitor_changed = Signal(int)
     autostart_toggled = Signal(bool)
     adb_dialog_requested = Signal()
@@ -76,6 +77,7 @@ class NusaTrayIcon(QSystemTrayIcon):
         romanize_lyrics: bool = True,
         autostart_enabled: bool = False,
         phone_audio_mode: str = "usb",
+        notch_scale: str = "auto",
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(_create_tray_icon(), parent)
@@ -92,6 +94,7 @@ class NusaTrayIcon(QSystemTrayIcon):
             romanize_lyrics,
             autostart_enabled,
             phone_audio_mode,
+            notch_scale,
         )
         self.activated.connect(self._on_activated)
 
@@ -108,6 +111,7 @@ class NusaTrayIcon(QSystemTrayIcon):
         romanize_lyrics: bool,
         autostart_enabled: bool,
         phone_audio_mode: str,
+        notch_scale: str,
     ) -> None:
         menu = QMenu()
 
@@ -249,6 +253,26 @@ class NusaTrayIcon(QSystemTrayIcon):
         clk_menu.addAction(act_12)
         clk_menu.addAction(act_24)
 
+        # Notch size submenu
+        size_menu = menu.addMenu("Tamaño del notch")
+        size_group = QActionGroup(size_menu)
+        size_group.setExclusive(True)
+        self._scale_actions: dict[str, QAction] = {}
+        for key, label in [
+            ("auto", "Auto"),
+            ("small", "Small (100%)"),
+            ("medium", "Medium (115%)"),
+            ("large", "Large (130%)"),
+            ("xlarge", "Extra Large (150%)"),
+        ]:
+            act = QAction(label, size_menu)
+            act.setCheckable(True)
+            act.setChecked(notch_scale == key)
+            act.triggered.connect(lambda checked, k=key: self.notch_scale_changed.emit(k))
+            size_group.addAction(act)
+            size_menu.addAction(act)
+            self._scale_actions[key] = act
+
         # Monitor submenu
         mon_menu = menu.addMenu("Monitor")
         mon_group = QActionGroup(mon_menu)
@@ -298,6 +322,12 @@ class NusaTrayIcon(QSystemTrayIcon):
 
     def set_phone_audio_mode_checked(self, mode: str) -> None:
         for key, act in self._phone_audio_actions.items():
+            act.blockSignals(True)
+            act.setChecked(key == mode)
+            act.blockSignals(False)
+
+    def set_notch_scale_checked(self, mode: str) -> None:
+        for key, act in self._scale_actions.items():
             act.blockSignals(True)
             act.setChecked(key == mode)
             act.blockSignals(False)

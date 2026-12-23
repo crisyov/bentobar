@@ -30,12 +30,14 @@ from src.ui.notifications_widget import NotificationBannerWidget, NotificationCe
 from src.ui.queue_widget import QueueWidget
 from src.ui.volume_mixer_widget import VolumeMixerWidget
 from src.ui.widgets import (
+    BouncyCarouselWidget,
     DockTabButton,
     EqualizerWidget,
     MarqueeLabel,
     MusicVisualizerWidget,
     NotchProgressBar,
     NusaIconButton,
+    PageDotDockWidget,
     RoundedCoverLabel,
     UnreadNotifPill,
     UpdateBannerWidget,
@@ -69,6 +71,67 @@ def _fmt_mmss(seconds: float) -> str:
     return f"{m:02d}:{s:02d}"
 
 
+def resolve_notch_scale(mode: str, screen_width: int) -> float:
+    """Resolve user notch size preset ('auto'|'small'|'medium'|'large'|'xlarge') to a scale factor."""
+    key = (mode or "auto").strip().lower()
+    fixed = {
+        "small": 1.00,
+        "medium": 1.15,
+        "large": 1.30,
+        "xlarge": 1.50,
+    }
+    if key in fixed:
+        return fixed[key]
+    sw = max(800, int(screen_width or 1920))
+    if sw <= 1600:
+        return 1.00
+    if sw <= 2000:
+        return 1.08
+    if sw <= 2800:
+        return 1.18
+    return 1.30
+
+
+class _PlaceholderPage(QWidget):
+    """Minimalist future-feature placeholder page inside the notch carousel."""
+
+    def __init__(self, title: str, subtitle: str = "Próximamente", parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setStyleSheet("background: transparent;")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 12, 16, 12)
+        lay.setSpacing(6)
+        lay.addStretch(1)
+
+        card = QFrame(self)
+        card.setStyleSheet(
+            "QFrame { background: rgba(255,255,255,0.035); "
+            "border: 1px dashed rgba(255,255,255,0.12); border-radius: 16px; }"
+        )
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(18, 22, 18, 22)
+        cl.setSpacing(4)
+
+        t_lbl = QLabel(title, card)
+        t_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        t_lbl.setStyleSheet(
+            "background: transparent; border: none; color: #E4E4EE; "
+            "font-family: 'Segoe UI'; font-size: 14px; font-weight: 700;"
+        )
+
+        s_lbl = QLabel(subtitle, card)
+        s_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        s_lbl.setStyleSheet(
+            "background: transparent; border: none; color: #7C7C8E; "
+            "font-family: 'Segoe UI'; font-size: 11.5px; font-weight: 500;"
+        )
+
+        cl.addWidget(t_lbl)
+        cl.addWidget(s_lbl)
+        lay.addWidget(card)
+        lay.addStretch(1)
+
+
 class NusaNotchWindow(QWidget):
     """Frameless fixed-canvas NUSA notch with fluid 60fps animation, auto-hide, music, lyrics & notifications."""
 
@@ -94,26 +157,46 @@ class NusaNotchWindow(QWidget):
     update_now_requested = Signal()
     audio_bridge_requested = Signal()
 
-    CANVAS_W = 556
-    CANVAS_H = 576
+    BASE_CANVAS_W = 556
+    BASE_CANVAS_H = 570
 
-    EAR_W = 14
-    STUB_W = 68
-    STUB_H = 8
-    STUB_MUSIC_W = 86
-    STUB_MUSIC_H = 14
-    COLLAPSED_IDLE_W = 192
-    COLLAPSED_ACTIVE_W = 254
-    COLLAPSED_H = 38
-    PEEK_W = 368
-    PEEK_H = 74
-    UPDATE_W = 456
-    UPDATE_H = 68
-    TOAST_W = 516
-    TOAST_H = 114
-    EXPANDED_W = 504
-    EXPANDED_H = 274
-    DRAWER_H = 548
+    BASE_EAR_W = 14
+    BASE_STUB_W = 68
+    BASE_STUB_H = 8
+    BASE_STUB_MUSIC_W = 86
+    BASE_STUB_MUSIC_H = 14
+    BASE_COLLAPSED_IDLE_W = 192
+    BASE_COLLAPSED_ACTIVE_W = 254
+    BASE_COLLAPSED_H = 38
+    BASE_PEEK_W = 368
+    BASE_PEEK_H = 74
+    BASE_UPDATE_W = 456
+    BASE_UPDATE_H = 68
+    BASE_TOAST_W = 516
+    BASE_TOAST_H = 114
+    BASE_EXPANDED_W = 504
+    BASE_EXPANDED_H = 266
+    BASE_DRAWER_H = 540
+
+    CANVAS_W = BASE_CANVAS_W
+    CANVAS_H = BASE_CANVAS_H
+    EAR_W = BASE_EAR_W
+    STUB_W = BASE_STUB_W
+    STUB_H = BASE_STUB_H
+    STUB_MUSIC_W = BASE_STUB_MUSIC_W
+    STUB_MUSIC_H = BASE_STUB_MUSIC_H
+    COLLAPSED_IDLE_W = BASE_COLLAPSED_IDLE_W
+    COLLAPSED_ACTIVE_W = BASE_COLLAPSED_ACTIVE_W
+    COLLAPSED_H = BASE_COLLAPSED_H
+    PEEK_W = BASE_PEEK_W
+    PEEK_H = BASE_PEEK_H
+    UPDATE_W = BASE_UPDATE_W
+    UPDATE_H = BASE_UPDATE_H
+    TOAST_W = BASE_TOAST_W
+    TOAST_H = BASE_TOAST_H
+    EXPANDED_W = BASE_EXPANDED_W
+    EXPANDED_H = BASE_EXPANDED_H
+    DRAWER_H = BASE_DRAWER_H
 
     def __init__(
         self,
@@ -125,11 +208,14 @@ class NusaNotchWindow(QWidget):
         auto_hide_minutes: int = 2,
         suppress_toasts: bool = True,
         auto_hide_on_browser: bool = True,
+        notch_scale: str = "auto",
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
         self._clock_24h = clock_24h
         self._monitor_index = monitor_index
+        self._notch_scale_mode = notch_scale or "auto"
+        self._scale = 1.0
         self._pinned = pinned
         self._auto_hide_minutes = auto_hide_minutes
         self._auto_hide_on_browser = auto_hide_on_browser
@@ -181,7 +267,7 @@ class NusaNotchWindow(QWidget):
             self._on_tab_overlap_changed,
             Qt.ConnectionType.QueuedConnection,
         )
-        self._place_fixed_canvas()
+        self._apply_scale_metrics(immediate=True)
         self._update_clock()
         self._apply_state_immediate(NotchState.COLLAPSED)
         self._sync_tab_watcher_params()
@@ -347,14 +433,40 @@ class NusaNotchWindow(QWidget):
         self._header_bar.hide()
         root.addWidget(self._header_bar)
 
-        # ---- 4. EXPANDED MUSIC PLAYER (Apple Dynamic Island Zones) ----
-        self._player_body = QWidget(self._pill_host)
+        # ---- 4. EXPANDED CAROUSEL (Page 0 = Music Player, Pages 1-4 = Future Placeholders) ----
+        self._carousel_wrap = QWidget(self._pill_host)
+        cw_lay = QVBoxLayout(self._carousel_wrap)
+        cw_lay.setContentsMargins(0, 0, 0, 0)
+        cw_lay.setSpacing(0)
+
+        carousel_row = QHBoxLayout()
+        carousel_row.setContentsMargins(0, 0, 0, 0)
+        carousel_row.setSpacing(2)
+
+        self._page_prev_btn = NusaIconButton("chevron_left", size=22, parent=self._carousel_wrap)
+        self._page_prev_btn.setToolTip("Página anterior")
+        self._page_prev_btn.clicked.connect(lambda: self._switch_carousel_page(-1))
+
+        self._carousel = BouncyCarouselWidget(self._carousel_wrap)
+        self._carousel.setFixedHeight(196)
+
+        self._page_next_btn = NusaIconButton("chevron_right", size=22, parent=self._carousel_wrap)
+        self._page_next_btn.setToolTip("Siguiente página")
+        self._page_next_btn.clicked.connect(lambda: self._switch_carousel_page(1))
+
+        carousel_row.addWidget(self._page_prev_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        carousel_row.addWidget(self._carousel, 1)
+        carousel_row.addWidget(self._page_next_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        cw_lay.addLayout(carousel_row)
+
+        self._player_body = QWidget(self._carousel)
         el = QVBoxLayout(self._player_body)
-        el.setContentsMargins(2, 6, 2, 0)
+        el.setContentsMargins(2, 4, 2, 0)
         el.setSpacing(6)
 
         # Zone A: Elevated Now Playing Glass Card
         now_card = QFrame(self._player_body)
+        self._now_card = now_card
         now_card.setFixedHeight(84)
         now_card.setStyleSheet(
             "QFrame { background: rgba(255,255,255,0.045); "
@@ -404,10 +516,9 @@ class NusaNotchWindow(QWidget):
         mid_row.addWidget(self._like_btn, 0, Qt.AlignmentFlag.AlignVCenter)
         el.addWidget(now_card)
 
-        # Zone B: Minimalist symmetric audio spectrum visualizer
-        self._visualizer = MusicVisualizerWidget(num_bars=32, parent=self._player_body)
-        self._visualizer.setFixedHeight(24)
-        el.addWidget(self._visualizer)
+        # Off-screen spectrum engine (bars render ONLY in minimized HIDDEN_STUB)
+        self._visualizer = MusicVisualizerWidget(num_bars=32, parent=self)
+        self._visualizer.hide()
 
         # Zone C: Interactive Apple-style scrubber row
         prog_row = QHBoxLayout()
@@ -537,8 +648,21 @@ class NusaNotchWindow(QWidget):
         dock_row.addWidget(self._audio_btn, 1)
         el.addWidget(dock_frame)
 
-        self._player_body.hide()
-        root.addWidget(self._player_body)
+        # Populate carousel: Page 0 = Music Player, Pages 1-4 = future placeholders
+        self._carousel.addPage(self._player_body)
+        self._carousel.addPage(_PlaceholderPage("Temporizador", "Próximamente"))
+        self._carousel.addPage(_PlaceholderPage("Recordatorios", "Próximamente"))
+        self._carousel.addPage(_PlaceholderPage("Bandeja rápida", "Próximamente"))
+        self._carousel.addPage(_PlaceholderPage("Tareas", "Próximamente"))
+
+        # Hover-expanding bottom page indicator pill (dots -> icons)
+        self._page_dock = PageDotDockWidget(num_pages=5, parent=self._carousel_wrap)
+        self._page_dock.page_selected.connect(self._select_carousel_page)
+        self._page_dock.settings_clicked.connect(self.audio_bridge_requested.emit)
+        cw_lay.addWidget(self._page_dock)
+
+        self._carousel_wrap.hide()
+        root.addWidget(self._carousel_wrap)
 
         # ---- 5. LYRICS DRAWER ----
         self._lyrics_container = QWidget(self._pill_host)
@@ -691,8 +815,71 @@ class NusaNotchWindow(QWidget):
 
     def set_monitor_index(self, idx: int) -> None:
         self._monitor_index = idx
-        self._place_fixed_canvas()
+        self._apply_scale_metrics(immediate=True)
         self._sync_tab_watcher_params()
+
+    def set_notch_scale(self, mode: str) -> None:
+        self._notch_scale_mode = (mode or "auto").strip().lower()
+        self._apply_scale_metrics(immediate=False)
+        self._sync_tab_watcher_params()
+
+    def _apply_scale_metrics(self, immediate: bool = False) -> None:
+        geo = self._target_screen_geometry()
+        raw_s = resolve_notch_scale(self._notch_scale_mode, geo.width())
+        max_w_s = max(0.85, (geo.width() - 24) / float(self.BASE_CANVAS_W))
+        max_h_s = max(0.85, (geo.height() - 48) / float(self.BASE_CANVAS_H))
+        s = min(raw_s, max_w_s, max_h_s)
+        self._scale = s
+
+        stub_s = min(1.15, s)
+        self.CANVAS_W = int(round(self.BASE_CANVAS_W * s))
+        self.CANVAS_H = int(round(self.BASE_CANVAS_H * s))
+        self.EAR_W = int(round(self.BASE_EAR_W * min(1.25, s)))
+        self.STUB_W = int(round(self.BASE_STUB_W * stub_s))
+        self.STUB_H = int(round(self.BASE_STUB_H * stub_s))
+        self.STUB_MUSIC_W = int(round(self.BASE_STUB_MUSIC_W * stub_s))
+        self.STUB_MUSIC_H = int(round(self.BASE_STUB_MUSIC_H * stub_s))
+        self.COLLAPSED_IDLE_W = int(round(self.BASE_COLLAPSED_IDLE_W * s))
+        self.COLLAPSED_ACTIVE_W = int(round(self.BASE_COLLAPSED_ACTIVE_W * s))
+        self.COLLAPSED_H = int(round(self.BASE_COLLAPSED_H * s))
+        self.PEEK_W = int(round(self.BASE_PEEK_W * s))
+        self.PEEK_H = int(round(self.BASE_PEEK_H * s))
+        self.UPDATE_W = int(round(self.BASE_UPDATE_W * s))
+        self.UPDATE_H = int(round(self.BASE_UPDATE_H * s))
+        self.TOAST_W = int(round(self.BASE_TOAST_W * s))
+        self.TOAST_H = int(round(self.BASE_TOAST_H * s))
+        self.EXPANDED_W = int(round(self.BASE_EXPANDED_W * s))
+        self.EXPANDED_H = int(round(self.BASE_EXPANDED_H * s))
+        self.DRAWER_H = int(round(self.BASE_DRAWER_H * s))
+
+        # Scale key inner elements proportionally so larger presets feel balanced
+        self._now_card.setFixedHeight(int(round(84 * s)))
+        cov_sz = int(round(66 * s))
+        self._cover.setFixedSize(cov_sz, cov_sz)
+        self._carousel.setFixedHeight(int(round(196 * s)))
+        play_sz = int(round(38 * s))
+        self._play_btn.setFixedSize(play_sz, play_sz)
+
+        self.setFixedSize(self.CANVAS_W, self.CANVAS_H)
+        self._place_fixed_canvas()
+        if immediate:
+            self._apply_state_immediate(self._state)
+        else:
+            self._set_targets_for_state(self._state)
+
+    def _switch_carousel_page(self, delta: int) -> None:
+        self._mark_activity()
+        idx = self._carousel.stepPage(delta)
+        self._page_dock.setCurrentPage(idx)
+        if idx != 0 and self._state in (NotchState.LYRICS, NotchState.QUEUE, NotchState.VOLUME_MIXER):
+            self.set_state(NotchState.EXPANDED)
+
+    def _select_carousel_page(self, idx: int) -> None:
+        self._mark_activity()
+        self._carousel.setCurrentIndex(idx, animate=True)
+        self._page_dock.setCurrentPage(idx)
+        if idx != 0 and self._state in (NotchState.LYRICS, NotchState.QUEUE, NotchState.VOLUME_MIXER):
+            self.set_state(NotchState.EXPANDED)
 
     def set_auto_hide_minutes(self, minutes: int) -> None:
         self._auto_hide_minutes = max(0, int(minutes))
@@ -1121,7 +1308,7 @@ class NusaNotchWindow(QWidget):
         self._update_banner.setVisible(is_update)
         self._toast_banner.setVisible(is_toast)
         self._header_bar.setVisible(is_header)
-        self._player_body.setVisible(is_player)
+        self._carousel_wrap.setVisible(is_player)
         self._lyrics_container.setVisible(s == NotchState.LYRICS)
         self._queue_container.setVisible(s == NotchState.QUEUE)
         self._notif_container.setVisible(s == NotchState.NOTIFICATIONS)

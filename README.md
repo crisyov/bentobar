@@ -7,7 +7,7 @@ Tu cajita compacta en el borde superior de Windows 11 con animación fluida a 60
 1. **Reloj, visualizador minimalista y animación fluida a 60 fps**:
    - Se despliega suavemente al acercar el cursor o hacer clic.
    - Muestra una **animación momentánea con carátula y canción** al iniciar o cambiar de pista y luego vuelve a minimizarse.
-   - Incluye un **visualizador espectral minimalista** (simétrico en vivo) tanto en el **indicador minimizado** (onda compacta de 11 barras) como en el **reproductor expandido** (32 barras sobre la barra de progreso).
+   - Incluye un **visualizador espectral minimalista** (onda compacta de 11 barras blancas) exclusivamente en el **indicador minimizado**, además de **carrusel con flechas laterales** (animación de rebote), indicador inferior que se expande en íconos al pasar el cursor y ajuste **Tamaño del notch** (`Auto`, `Small 100%`, `Medium 115%`, `Large 130%`, `Extra Large 150%`) desde la bandeja del sistema.
    - Se minimiza automáticamente al **indicador discreto** si detecta **pestañas reales** (de navegadores como Edge/Chrome/Brave/Firefox o Explorador de archivos) detrás del notch (para verlas y hacerles clic cómodamente) o tras unos minutos de inactividad, y vuelve a mostrarse automáticamente cuando quedan libres o detecta música.
 2. **Audio del celular en PC integrado (USB-C + Bluetooth nativo)**:
    - Escucha la música y apps multimedia de tu celular directamente en tus audífonos de la PC **sin abrir apps externas**:
@@ -30,7 +30,7 @@ Tu cajita compacta en el borde superior de Windows 11 con animación fluida a 60
 ## Instalación en otros equipos (sin Python)
 
 Descarga desde [GitHub Releases](https://github.com/crisyov/bentobar/releases):
-- **`BentoBar-Setup-v1.8.1.exe`**: instalador para Windows 11 (sin requerir permisos de administrador, crea acceso directo e inicio automático opcional).
+- **`BentoBar-Setup-v1.9.0.exe`**: instalador para Windows 11 (sin requerir permisos de administrador, crea acceso directo e inicio automático opcional).
 - **`BentoBar.exe`**: versión portable de un solo archivo (incluye `adb.exe`, `scrcpy-server-v5.1`, receptor Bluetooth nativo, diccionarios de Romaji y auto-actualizador desde GitHub).
 
 ## Cómo iniciar desde código fuente

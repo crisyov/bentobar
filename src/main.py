@@ -121,6 +121,7 @@ def main() -> int:
         auto_hide_minutes=cfg.auto_hide_minutes,
         suppress_toasts=cfg.suppress_windows_toasts,
         auto_hide_on_browser=cfg.auto_hide_on_browser,
+        notch_scale=cfg.notch_scale,
     )
     notch.set_source_mode(cfg.source_mode)
 
@@ -158,6 +159,7 @@ def main() -> int:
         romanize_lyrics=cfg.romanize_lyrics,
         autostart_enabled=is_autostart_enabled(),
         phone_audio_mode=cfg.phone_audio_mode,
+        notch_scale=cfg.notch_scale,
     )
 
     # Wire media controller -> notch & floating lyrics
@@ -235,6 +237,12 @@ def main() -> int:
     def on_monitor_changed(idx: int) -> None:
         cfg.monitor_index = idx
         notch.set_monitor_index(idx)
+        save_config(cfg)
+
+    def on_notch_scale_changed(mode: str) -> None:
+        cfg.notch_scale = mode
+        notch.set_notch_scale(mode)
+        tray.set_notch_scale_checked(mode)
         save_config(cfg)
 
     def on_auto_hide_changed(minutes: int) -> None:
@@ -419,6 +427,7 @@ def main() -> int:
     tray.audio_dialog_requested.connect(open_audio_dialog)
     tray.source_mode_changed.connect(on_source_mode_changed)
     tray.clock_format_changed.connect(on_clock_changed)
+    tray.notch_scale_changed.connect(on_notch_scale_changed)
     tray.monitor_changed.connect(on_monitor_changed)
     tray.adb_dialog_requested.connect(open_adb_dialog)
     tray.autostart_toggled.connect(on_autostart_toggled)

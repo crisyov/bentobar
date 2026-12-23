@@ -33,6 +33,7 @@ class AppConfig:
     phone_audio_mode: str = "usb"  # "usb" | "bluetooth" | "off"
     bt_audio_device_id: str = ""
     bt_audio_device_name: str = ""
+    notch_scale: str = "auto"  # "auto" | "small" | "medium" | "large" | "xlarge"
 
 
 def get_config_path() -> Path:

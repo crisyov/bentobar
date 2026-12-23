@@ -8,6 +8,7 @@ from typing import Optional
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
+    QBrush,
     QColor,
     QFont,
     QFontMetrics,
@@ -597,52 +598,72 @@ class NusaIconButton(QPushButton):
             painter.drawEllipse(QPointF(cx + 2.5, cy - 0.8), 1.3, 1.3)
 
         elif name == "play":
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(fg)
+            grad = QLinearGradient(cx - 5.5, cy - 7.0, cx + 6.5, cy + 7.0)
+            if self._hovered or self._hero_circle:
+                grad.setColorAt(0.0, QColor("#6C7CFF"))
+                grad.setColorAt(1.0, QColor("#00D1FF"))
+            else:
+                grad.setColorAt(0.0, QColor("#F2F5FA"))
+                grad.setColorAt(1.0, QColor("#BFC8D8"))
+            painter.setPen(QPen(QBrush(grad), 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            painter.setBrush(grad)
             tri = QPainterPath()
-            tri.moveTo(cx - 4.5, cy - 6.5)
-            tri.lineTo(cx + 6.5, cy)
-            tri.lineTo(cx - 4.5, cy + 6.5)
+            tri.moveTo(cx - 4.0, cy - 6.0)
+            tri.lineTo(cx + 6.2, cy)
+            tri.lineTo(cx - 4.0, cy + 6.0)
             tri.closeSubpath()
             painter.drawPath(tri)
 
         elif name == "pause":
+            grad = QLinearGradient(cx - 6.0, cy - 7.0, cx + 6.0, cy + 7.0)
+            if self._hovered or self._hero_circle:
+                grad.setColorAt(0.0, QColor("#6C7CFF"))
+                grad.setColorAt(1.0, QColor("#00D1FF"))
+            else:
+                grad.setColorAt(0.0, QColor("#F2F5FA"))
+                grad.setColorAt(1.0, QColor("#BFC8D8"))
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(fg)
-            painter.drawRoundedRect(QRectF(cx - 5.0, cy - 6.0, 3.4, 12.0), 1.2, 1.2)
-            painter.drawRoundedRect(QRectF(cx + 1.6, cy - 6.0, 3.4, 12.0), 1.2, 1.2)
+            painter.setBrush(grad)
+            painter.drawRoundedRect(QRectF(cx - 5.6, cy - 6.8, 4.0, 13.6), 2.0, 2.0)
+            painter.drawRoundedRect(QRectF(cx + 1.6, cy - 6.8, 4.0, 13.6), 2.0, 2.0)
 
         elif name == "prev":
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(fg)
-            t1 = QPainterPath()
-            t1.moveTo(cx + 1.0, cy - 5.0)
-            t1.lineTo(cx - 5.5, cy)
-            t1.lineTo(cx + 1.0, cy + 5.0)
-            t1.closeSubpath()
-            t2 = QPainterPath()
-            t2.moveTo(cx + 7.0, cy - 5.0)
-            t2.lineTo(cx + 0.5, cy)
-            t2.lineTo(cx + 7.0, cy + 5.0)
-            t2.closeSubpath()
-            painter.drawPath(t1)
-            painter.drawPath(t2)
+            grad = QLinearGradient(cx - 7.0, cy - 7.0, cx + 7.0, cy + 7.0)
+            if self._hovered or self._active:
+                grad.setColorAt(0.0, QColor("#5E72FF"))
+                grad.setColorAt(1.0, QColor("#00CCFF"))
+            else:
+                grad.setColorAt(0.0, QColor("#E4E9F2"))
+                grad.setColorAt(1.0, QColor("#9FAAC0"))
+            pen = QPen(QBrush(grad), 1.9, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawLine(QPointF(cx - 6.2, cy - 6.0), QPointF(cx - 6.2, cy + 6.0))
+            tri = QPainterPath()
+            tri.moveTo(cx + 5.6, cy - 5.2)
+            tri.lineTo(cx - 2.4, cy)
+            tri.lineTo(cx + 5.6, cy + 5.2)
+            tri.closeSubpath()
+            painter.drawPath(tri)
 
         elif name == "next":
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(fg)
-            t1 = QPainterPath()
-            t1.moveTo(cx - 7.0, cy - 5.0)
-            t1.lineTo(cx - 0.5, cy)
-            t1.lineTo(cx - 7.0, cy + 5.0)
-            t1.closeSubpath()
-            t2 = QPainterPath()
-            t2.moveTo(cx - 1.0, cy - 5.0)
-            t2.lineTo(cx + 5.5, cy)
-            t2.lineTo(cx - 1.0, cy + 5.0)
-            t2.closeSubpath()
-            painter.drawPath(t1)
-            painter.drawPath(t2)
+            grad = QLinearGradient(cx - 7.0, cy - 7.0, cx + 7.0, cy + 7.0)
+            if self._hovered or self._active:
+                grad.setColorAt(0.0, QColor("#5E72FF"))
+                grad.setColorAt(1.0, QColor("#00CCFF"))
+            else:
+                grad.setColorAt(0.0, QColor("#E4E9F2"))
+                grad.setColorAt(1.0, QColor("#9FAAC0"))
+            pen = QPen(QBrush(grad), 1.9, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            tri = QPainterPath()
+            tri.moveTo(cx - 5.6, cy - 5.2)
+            tri.lineTo(cx + 2.4, cy)
+            tri.lineTo(cx - 5.6, cy + 5.2)
+            tri.closeSubpath()
+            painter.drawPath(tri)
+            painter.drawLine(QPointF(cx + 6.2, cy - 6.0), QPointF(cx + 6.2, cy + 6.0))
 
         elif name in ("volume", "muted"):
             painter.setPen(Qt.PenStyle.NoPen)
@@ -798,49 +819,70 @@ class NusaIconButton(QPushButton):
                 painter.drawPath(heart)
 
         elif name == "shuffle":
-            pen = QPen(fg, 1.5)
-            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            grad = QLinearGradient(cx - 7.0, cy - 6.0, cx + 7.0, cy + 6.0)
+            if self._hovered or self._active:
+                grad.setColorAt(0.0, QColor("#00D9FF"))
+                grad.setColorAt(1.0, QColor("#4A9EFF"))
+            else:
+                grad.setColorAt(0.0, QColor("#C6CEDD"))
+                grad.setColorAt(1.0, QColor("#8F9BB2"))
+            pen = QPen(QBrush(grad), 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
             painter.setPen(pen)
             painter.setBrush(Qt.BrushStyle.NoBrush)
             p1 = QPainterPath()
-            p1.moveTo(cx - 6.2, cy - 3.6)
-            p1.lineTo(cx - 2.6, cy - 3.6)
-            p1.lineTo(cx + 2.4, cy + 3.6)
-            p1.lineTo(cx + 6.0, cy + 3.6)
+            p1.moveTo(cx - 6.4, cy - 3.6)
+            p1.cubicTo(cx - 1.2, cy - 3.6, cx + 0.6, cy + 3.6, cx + 6.2, cy + 3.6)
             painter.drawPath(p1)
             p2 = QPainterPath()
-            p2.moveTo(cx - 6.2, cy + 3.6)
-            p2.lineTo(cx - 2.6, cy + 3.6)
-            p2.lineTo(cx + 2.4, cy - 3.6)
-            p2.lineTo(cx + 6.0, cy - 3.6)
+            p2.moveTo(cx - 6.4, cy + 3.6)
+            p2.cubicTo(cx - 1.2, cy + 3.6, cx + 0.6, cy - 3.6, cx + 6.2, cy - 3.6)
             painter.drawPath(p2)
-            painter.drawLine(QPointF(cx + 4.3, cy - 5.3), QPointF(cx + 6.2, cy - 3.6))
-            painter.drawLine(QPointF(cx + 4.3, cy - 1.9), QPointF(cx + 6.2, cy - 3.6))
-            painter.drawLine(QPointF(cx + 4.3, cy + 1.9), QPointF(cx + 6.2, cy + 3.6))
-            painter.drawLine(QPointF(cx + 4.3, cy + 5.3), QPointF(cx + 6.2, cy + 3.6))
+            painter.drawLine(QPointF(cx + 4.1, cy - 5.5), QPointF(cx + 6.4, cy - 3.6))
+            painter.drawLine(QPointF(cx + 4.1, cy - 1.7), QPointF(cx + 6.4, cy - 3.6))
+            painter.drawLine(QPointF(cx + 4.1, cy + 1.7), QPointF(cx + 6.4, cy + 3.6))
+            painter.drawLine(QPointF(cx + 4.1, cy + 5.5), QPointF(cx + 6.4, cy + 3.6))
 
         elif name == "repeat":
-            pen = QPen(fg, 1.5)
+            grad = QLinearGradient(cx - 7.0, cy - 6.0, cx + 7.0, cy + 6.0)
+            if self._hovered or self._active:
+                grad.setColorAt(0.0, QColor("#00B4D8"))
+                grad.setColorAt(1.0, QColor("#0077B6"))
+            else:
+                grad.setColorAt(0.0, QColor("#C6CEDD"))
+                grad.setColorAt(1.0, QColor("#8F9BB2"))
+            pen = QPen(QBrush(grad), 1.9, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            top = QPainterPath()
+            top.moveTo(cx - 6.0, cy - 1.2)
+            top.lineTo(cx - 6.0, cy - 2.2)
+            top.quadTo(cx - 6.0, cy - 4.4, cx - 3.6, cy - 4.4)
+            top.lineTo(cx + 4.8, cy - 4.4)
+            painter.drawPath(top)
+            bot = QPainterPath()
+            bot.moveTo(cx + 6.0, cy + 1.2)
+            bot.lineTo(cx + 6.0, cy + 2.2)
+            bot.quadTo(cx + 6.0, cy + 4.4, cx + 3.6, cy + 4.4)
+            bot.lineTo(cx - 4.8, cy + 4.4)
+            painter.drawPath(bot)
+            painter.drawLine(QPointF(cx + 2.8, cy - 6.4), QPointF(cx + 5.2, cy - 4.4))
+            painter.drawLine(QPointF(cx + 2.8, cy - 2.4), QPointF(cx + 5.2, cy - 4.4))
+            painter.drawLine(QPointF(cx - 2.8, cy + 2.4), QPointF(cx - 5.2, cy + 4.4))
+            painter.drawLine(QPointF(cx - 2.8, cy + 6.4), QPointF(cx - 5.2, cy + 4.4))
+            painter.drawLine(QPointF(cx, cy - 1.6), QPointF(cx, cy + 1.6))
+
+        elif name in ("chevron_left", "chevron_right"):
+            pen = QPen(fg, 1.8)
             pen.setCapStyle(Qt.PenCapStyle.RoundCap)
             pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
             painter.setPen(pen)
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            loop = QPainterPath()
-            loop.moveTo(cx - 3.8, cy - 3.6)
-            loop.lineTo(cx + 3.8, cy - 3.6)
-            loop.quadTo(cx + 6.2, cy - 3.6, cx + 6.2, cy - 1.2)
-            loop.lineTo(cx + 6.2, cy + 1.2)
-            loop.quadTo(cx + 6.2, cy + 3.6, cx + 3.8, cy + 3.6)
-            loop.lineTo(cx - 3.8, cy + 3.6)
-            loop.quadTo(cx - 6.2, cy + 3.6, cx - 6.2, cy + 1.2)
-            loop.lineTo(cx - 6.2, cy - 1.2)
-            loop.quadTo(cx - 6.2, cy - 3.6, cx - 3.8, cy - 3.6)
-            painter.drawPath(loop)
-            painter.drawLine(QPointF(cx + 1.8, cy - 5.3), QPointF(cx + 3.8, cy - 3.6))
-            painter.drawLine(QPointF(cx + 1.8, cy - 1.9), QPointF(cx + 3.8, cy - 3.6))
-            painter.drawLine(QPointF(cx - 1.8, cy + 1.9), QPointF(cx - 3.8, cy + 3.6))
-            painter.drawLine(QPointF(cx - 1.8, cy + 5.3), QPointF(cx - 3.8, cy + 3.6))
+            if name == "chevron_left":
+                painter.drawLine(QPointF(cx + 2.2, cy - 4.6), QPointF(cx - 2.4, cy))
+                painter.drawLine(QPointF(cx - 2.4, cy), QPointF(cx + 2.2, cy + 4.6))
+            else:
+                painter.drawLine(QPointF(cx - 2.2, cy - 4.6), QPointF(cx + 2.4, cy))
+                painter.drawLine(QPointF(cx + 2.4, cy), QPointF(cx - 2.2, cy + 4.6))
 
         elif name in ("back10", "fwd10"):
             is_fwd = name == "fwd10"
@@ -1269,3 +1311,324 @@ class UpdateBannerWidget(QWidget):
             self._subtitle.setText(f"BentoBar v{clean} está lista")
         else:
             self._subtitle.setText("Nueva versión lista")
+
+
+class PageDotDockWidget(QWidget):
+    """Minimalist page dots that smoothly expand on hover into an icon capsule."""
+
+    page_selected = Signal(int)
+    settings_clicked = Signal()
+
+    def __init__(self, num_pages: int = 5, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._num_pages = max(1, int(num_pages))
+        self._current_page = 0
+        self._expand_t = 0.0
+        self._target_expand = 0.0
+        self._hovered_slot = -1
+        self._last_mono = time.monotonic()
+
+        self.setFixedHeight(30)
+        self.setMouseTracking(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        self._anim_timer = QTimer(self)
+        self._anim_timer.setInterval(16)
+        self._anim_timer.timeout.connect(self._tick_anim)
+
+    def setCurrentPage(self, index: int) -> None:
+        idx = max(0, min(self._num_pages - 1, int(index)))
+        if idx != self._current_page:
+            self._current_page = idx
+            self.update()
+
+    def _capsule_rect(self) -> QRectF:
+        w = 88.0 + (232.0 - 88.0) * self._expand_t
+        h = 10.0 + (28.0 - 10.0) * self._expand_t
+        x = (float(self.width()) - w) / 2.0
+        y = (float(self.height()) - h) / 2.0
+        return QRectF(x, y, w, h)
+
+    def _slot_centers(self, cap: QRectF) -> list[float]:
+        # 5 page icon slots + thin divider + settings gear slot
+        left = cap.left() + 18.0
+        step = 32.0
+        centers = [left + i * step for i in range(self._num_pages)]
+        centers.append(left + self._num_pages * step + 14.0)
+        return centers
+
+    def _tick_anim(self) -> None:
+        now = time.monotonic()
+        dt = min(0.05, max(0.004, now - self._last_mono))
+        self._last_mono = now
+        speed = 18.0 if self._target_expand > self._expand_t else 13.0
+        alpha = 1.0 - math.exp(-speed * dt)
+        self._expand_t += (self._target_expand - self._expand_t) * alpha
+        if abs(self._target_expand - self._expand_t) < 0.01:
+            self._expand_t = self._target_expand
+            self._anim_timer.stop()
+        self.update()
+
+    def _start_anim(self, target: float) -> None:
+        self._target_expand = target
+        self._last_mono = time.monotonic()
+        if not self._anim_timer.isActive():
+            self._anim_timer.start()
+
+    def enterEvent(self, event) -> None:
+        self._start_anim(1.0)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hovered_slot = -1
+        self._start_anim(0.0)
+        super().leaveEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._expand_t > 0.35:
+            px = event.position().x()
+            centers = self._slot_centers(self._capsule_rect())
+            best = -1
+            best_d = 18.0
+            for idx, cx in enumerate(centers):
+                d = abs(px - cx)
+                if d < best_d:
+                    best_d = d
+                    best = idx
+            if best != self._hovered_slot:
+                self._hovered_slot = best
+                self.update()
+        super().mouseMoveEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            if self._expand_t > 0.35:
+                px = event.position().x()
+                centers = self._slot_centers(self._capsule_rect())
+                best = -1
+                best_d = 18.0
+                for idx, cx in enumerate(centers):
+                    d = abs(px - cx)
+                    if d < best_d:
+                        best_d = d
+                        best = idx
+                if 0 <= best < self._num_pages:
+                    self.page_selected.emit(best)
+                    event.accept()
+                    return
+                if best == self._num_pages:
+                    self.settings_clicked.emit()
+                    event.accept()
+                    return
+        super().mousePressEvent(event)
+
+    def _draw_dock_icon(self, painter: QPainter, slot: int, cx: float, cy: float, color: QColor) -> None:
+        pen = QPen(color, 1.45, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        if slot == 0:
+            # Music eighth note
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(color)
+            painter.drawEllipse(QPointF(cx - 2.0, cy + 3.4), 2.3, 1.8)
+            painter.setPen(pen)
+            painter.drawLine(QPointF(cx + 0.1, cy + 3.2), QPointF(cx + 0.1, cy - 4.4))
+            painter.drawLine(QPointF(cx + 0.1, cy - 4.4), QPointF(cx + 3.6, cy - 2.8))
+        elif slot == 1:
+            # Stopwatch / timer
+            painter.drawEllipse(QPointF(cx, cy + 0.8), 4.6, 4.6)
+            painter.drawLine(QPointF(cx - 1.8, cy - 5.2), QPointF(cx + 1.8, cy - 5.2))
+            painter.drawLine(QPointF(cx, cy + 0.8), QPointF(cx + 2.2, cy - 1.2))
+        elif slot == 2:
+            # Water droplet / reminders
+            drop = QPainterPath()
+            drop.moveTo(cx, cy - 5.2)
+            drop.cubicTo(cx + 4.8, cy + 0.2, cx + 4.8, cy + 5.2, cx, cy + 5.2)
+            drop.cubicTo(cx - 4.8, cy + 5.2, cx - 4.8, cy + 0.2, cx, cy - 5.2)
+            painter.drawPath(drop)
+        elif slot == 3:
+            # Tray / inbox
+            box = QPainterPath()
+            box.moveTo(cx - 4.8, cy - 1.2)
+            box.lineTo(cx - 3.6, cy - 4.4)
+            box.lineTo(cx + 3.6, cy - 4.4)
+            box.lineTo(cx + 4.8, cy - 1.2)
+            box.lineTo(cx + 4.8, cy + 4.0)
+            box.lineTo(cx - 4.8, cy + 4.0)
+            box.closeSubpath()
+            painter.drawPath(box)
+            painter.drawLine(QPointF(cx - 4.6, cy + 0.2), QPointF(cx - 1.8, cy + 0.2))
+            painter.drawLine(QPointF(cx + 1.8, cy + 0.2), QPointF(cx + 4.6, cy + 0.2))
+        elif slot == 4:
+            # Checklist / tasks
+            painter.drawLine(QPointF(cx - 4.8, cy - 2.6), QPointF(cx - 2.8, cy - 0.8))
+            painter.drawLine(QPointF(cx - 2.8, cy - 0.8), QPointF(cx - 0.6, cy - 3.8))
+            painter.drawLine(QPointF(cx + 1.2, cy - 2.2), QPointF(cx + 4.8, cy - 2.2))
+            painter.drawLine(QPointF(cx - 4.8, cy + 2.6), QPointF(cx - 2.8, cy + 4.2))
+            painter.drawLine(QPointF(cx - 2.8, cy + 4.2), QPointF(cx - 0.6, cy + 1.4))
+            painter.drawLine(QPointF(cx + 1.2, cy + 2.8), QPointF(cx + 4.8, cy + 2.8))
+        else:
+            # Settings gear
+            painter.drawEllipse(QPointF(cx, cy), 2.2, 2.2)
+            for a_deg in range(0, 360, 60):
+                rad = math.radians(a_deg)
+                x1, y1 = cx + math.cos(rad) * 3.2, cy + math.sin(rad) * 3.2
+                x2, y2 = cx + math.cos(rad) * 5.0, cy + math.sin(rad) * 5.0
+                painter.drawLine(QPointF(x1, y1), QPointF(x2, y2))
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        t = self._expand_t
+        cap = self._capsule_rect()
+        cy = float(self.height()) / 2.0
+
+        # Capsule fades in smoothly as it expands on hover
+        if t > 0.02:
+            painter.setPen(QPen(QColor(255, 255, 255, int(24 * t)), 1.0))
+            painter.setBrush(QColor(255, 255, 255, int(22 * t)))
+            painter.drawRoundedRect(cap, cap.height() / 2.0, cap.height() / 2.0)
+
+        # Compact dots fade out as icons fade in
+        if t < 0.7:
+            dot_alpha_scale = max(0.0, 1.0 - t / 0.55)
+            widths = [16.0 if i == self._current_page else 4.5 for i in range(self._num_pages)]
+            gap = 6.0
+            total_w = sum(widths) + gap * (self._num_pages - 1)
+            x = (float(self.width()) - total_w) / 2.0
+            painter.setPen(Qt.PenStyle.NoPen)
+            for i, dw in enumerate(widths):
+                alpha = int((245 if i == self._current_page else 85) * dot_alpha_scale)
+                painter.setBrush(QColor(255, 255, 255, alpha))
+                painter.drawRoundedRect(QRectF(x, cy - 2.25, dw, 4.5), 2.25, 2.25)
+                x += dw + gap
+
+        # Expanded icons + vertical divider + settings gear
+        if t > 0.25:
+            icon_alpha = min(1.0, (t - 0.25) / 0.65)
+            centers = self._slot_centers(cap)
+            div_x = (centers[self._num_pages - 1] + centers[self._num_pages]) / 2.0
+            painter.setPen(QPen(QColor(255, 255, 255, int(42 * icon_alpha)), 1.0))
+            painter.drawLine(QPointF(div_x, cy - 7.0), QPointF(div_x, cy + 7.0))
+
+            for idx, cx in enumerate(centers):
+                is_cur = idx == self._current_page
+                is_hov = idx == self._hovered_slot
+                if is_cur and idx == 0:
+                    c = QColor(255, 77, 109, int(255 * icon_alpha))
+                elif is_cur:
+                    c = QColor(92, 225, 166, int(255 * icon_alpha))
+                elif is_hov:
+                    c = QColor(255, 255, 255, int(255 * icon_alpha))
+                else:
+                    c = QColor(175, 178, 192, int(205 * icon_alpha))
+                self._draw_dock_icon(painter, idx, cx, cy, c)
+
+
+class BouncyCarouselWidget(QWidget):
+    """Clipped horizontal page container with a crisp damped OutBack bounce transition."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._pages: list[QWidget] = []
+        self._current = 0
+        self._prev = -1
+        self._direction = 1
+        self._progress = 1.0
+        self._start_mono = 0.0
+        self._duration = 0.28
+
+        self._timer = QTimer(self)
+        self._timer.setInterval(16)
+        self._timer.timeout.connect(self._tick)
+
+    def addPage(self, widget: QWidget) -> int:
+        widget.setParent(self)
+        idx = len(self._pages)
+        self._pages.append(widget)
+        widget.setGeometry(0, 0, self.width(), self.height())
+        widget.setVisible(idx == self._current)
+        return idx
+
+    def count(self) -> int:
+        return len(self._pages)
+
+    def currentIndex(self) -> int:
+        return self._current
+
+    def stepPage(self, delta: int) -> int:
+        if not self._pages:
+            return 0
+        nxt = (self._current + int(delta)) % len(self._pages)
+        self.setCurrentIndex(nxt, animate=True, direction=1 if delta >= 0 else -1)
+        return nxt
+
+    def setCurrentIndex(
+        self,
+        index: int,
+        animate: bool = True,
+        direction: Optional[int] = None,
+    ) -> None:
+        if not self._pages:
+            return
+        idx = max(0, min(len(self._pages) - 1, int(index)))
+        if idx == self._current and self._progress >= 1.0:
+            return
+        if direction is None:
+            direction = 1 if idx > self._current else -1
+        self._prev = self._current
+        self._current = idx
+        self._direction = direction
+
+        if not animate or self.width() <= 10:
+            self._timer.stop()
+            self._progress = 1.0
+            self._prev = -1
+            self._layout_pages()
+            return
+
+        self._progress = 0.0
+        self._start_mono = time.monotonic()
+        for i, p in enumerate(self._pages):
+            p.setVisible(i in (self._current, self._prev))
+        self._layout_pages()
+        if not self._timer.isActive():
+            self._timer.start()
+
+    @staticmethod
+    def _ease_out_back(t: float) -> float:
+        c1 = 1.25
+        c3 = c1 + 1.0
+        u = t - 1.0
+        return 1.0 + c3 * u * u * u + c1 * u * u
+
+    def _tick(self) -> None:
+        elapsed = time.monotonic() - self._start_mono
+        raw_t = min(1.0, max(0.0, elapsed / self._duration))
+        self._progress = raw_t
+        self._layout_pages()
+        if raw_t >= 1.0:
+            self._timer.stop()
+            self._prev = -1
+            self._layout_pages()
+
+    def _layout_pages(self) -> None:
+        w = self.width()
+        h = self.height()
+        if not self._pages or w <= 0 or h <= 0:
+            return
+        if self._prev < 0 or self._progress >= 1.0:
+            for i, p in enumerate(self._pages):
+                p.setGeometry(0, 0, w, h)
+                p.setVisible(i == self._current)
+            return
+
+        eased = self._ease_out_back(self._progress)
+        in_x = int(round((1.0 - eased) * w * self._direction))
+        out_x = int(round(-eased * w * self._direction))
+        self._pages[self._prev].setGeometry(out_x, 0, w, h)
+        self._pages[self._current].setGeometry(in_x, 0, w, h)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._layout_pages()
