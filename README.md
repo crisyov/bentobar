@@ -14,7 +14,7 @@ Tu cajita compacta en el borde superior de Windows 11 con animación fluida a 60
      - **Por cable USB-C** (activado por defecto al conectar): audio estéreo a 48 kHz sin latencia ni cortes de Bluetooth mediante el servidor embebido de `scrcpy`.
      - **Receptor Bluetooth integrado (A2DP)**: reemplaza por completo a *Bluetooth Audio Receiver* usando la API nativa de Windows 11 desde el ícono de **audífonos (🎧)** en BentoBar o en la bandeja (**Audio del celular en PC**).
    - Detecta título, artista, álbum, carátula, progreso en vivo, barra de progreso **interactiva (clic/arrastrar para adelantar o retroceder)**, saltos **-10s / +10s**, **Aleatorio**, **Repetir**, botón de **Me gusta (♡ / ♥)** y **Cola de reproducción ("A continuación")** sincronizados con **Spotify y YouTube Music** del celular vía ADB incluso detrás de Fortinet y con la pantalla del celular apagada.
-   - Interfaz rediseñada estilo Apple (zonas de cristal oscuro, barra de utilidades superior y dock inferior con **Letra / Cola / Volumen / Audio**). Las notificaciones y clics en BentoBar **nunca roban el foco** de lo que estás escribiendo.
+   - Interfaz compacta estilo NUSA/Apple con controles de cristal oscuro, cabecera integrada junto a la portada y fila única de botones (**Letra / Cola / Controles / Volumen**). Las notificaciones y clics en BentoBar **nunca roban el foco** de lo que estás escribiendo.
 3. **Letra sincronizada anclada o flotante (con Romaji automático)**:
    - Haz clic en la burbuja (`""`) para ver la letra sincronizada en **BentoBar**.
    - Convierte automáticamente letras en **Japonés (Kanji/Hiragana/Katakana)** y **Coreano (Hangul)** a **Romaji** con la letra original debajo (puedes alternar el botón **`Romaji`** en cualquier momento).
@@ -30,7 +30,7 @@ Tu cajita compacta en el borde superior de Windows 11 con animación fluida a 60
 ## Instalación en otros equipos (sin Python)
 
 Descarga desde [GitHub Releases](https://github.com/crisyov/bentobar/releases):
-- **`BentoBar-Setup-v1.9.0.exe`**: instalador para Windows 11 (sin requerir permisos de administrador, crea acceso directo e inicio automático opcional).
+- **`BentoBar-Setup-v1.9.1.exe`**: instalador para Windows 11 (sin requerir permisos de administrador, crea acceso directo e inicio automático opcional).
 - **`BentoBar.exe`**: versión portable de un solo archivo (incluye `adb.exe`, `scrcpy-server-v5.1`, receptor Bluetooth nativo, diccionarios de Romaji y auto-actualizador desde GitHub).
 
 ## Cómo iniciar desde código fuente
@@ -45,7 +45,7 @@ Haz doble clic en **`Iniciar_BentoBar.vbs`** (en segundo plano sin consola) o en
 
 ## Actualizaciones desde GitHub
 
-- La app revisa automáticamente al iniciar y cada 30 minutos si hay nuevas versiones publicadas en **GitHub Releases** (`crisyov/bentobar`), mostrando un **aviso compacto en el notch** con los botones **Más tarde** y **Actualizar** en un clic (sin robar el foco), y también puedes pulsar **Buscar actualizaciones...** en la bandeja del sistema.
+- La app revisa automáticamente al iniciar y cada 10 minutos si hay nuevas versiones publicadas en **GitHub Releases** (`crisyov/bentobar`), mostrando un **aviso compacto en el notch** con los botones **Más tarde** y **Actualizar** en un clic (sin robar el foco), y al actualizar muestra la barra de progreso en vivo dentro del mismo notch. También puedes pulsar **Buscar actualizaciones...** en la bandeja del sistema.
 - Para publicar una nueva versión en GitHub:
   1. Actualiza `__version__` en `src/__init__.py` y `MyAppVersion` en `installer/BentoBar.iss`.
   2. Compila `BentoBar.exe` e instalador con `.\scripts\build_exe.ps1`.

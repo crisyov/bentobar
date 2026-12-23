@@ -493,6 +493,7 @@ def test_apple_ui_and_no_focus_steal() -> None:
     _ = QApplication.instance() or QApplication([])
     notch = NusaNotchWindow(auto_hide_on_browser=False, notch_scale="small")
     try:
+        assert notch.BASE_EXPANDED_H <= 210, f"Expected compact expanded height, got {notch.BASE_EXPANDED_H}"
         assert bool(notch.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus)
         assert not notch._visualizer.isVisible(), "Visualizer must stay hidden when expanded"
         base_w = notch.EXPANDED_W
@@ -513,11 +514,24 @@ def test_apple_ui_and_no_focus_steal() -> None:
         pb.setProgress(0.45)
 
         ub = UpdateBannerWidget()
-        ub.setVersion("v1.9.0")
-        assert "1.9.0" in ub._subtitle.text()
+        ub.setVersion("v1.9.1")
+        assert "1.9.1" in ub._subtitle.text()
+        assert ub._btns_wrap.isHidden() is False
+        ub.setUpdating("Descargando v1.9.1... 42%", 42)
+        assert ub._title.text() == "Actualizando BentoBar"
+        assert ub._progress_bar.isHidden() is False
+        assert ub._btns_wrap.isHidden() is True
+        ub.setError("Red bloqueada")
+        assert ub._title.text() == "Error al actualizar"
+        assert ub._close_btn.isHidden() is False
 
-        notch.show_update_banner("1.9.0")
+        notch.show_update_banner("1.9.1")
         assert notch._state == NotchState.UPDATE_BANNER
+        notch.show_update_progress("Descargando v1.9.1...", 50)
+        assert notch._state == NotchState.UPDATE_BANNER
+        assert notch._update_in_progress is True
+        notch.show_update_error("Error")
+        assert notch._update_in_progress is False
         notch._on_update_later_clicked()
         assert notch._state == NotchState.COLLAPSED
 

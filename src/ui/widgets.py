@@ -508,10 +508,16 @@ class NusaIconButton(QPushButton):
         self._enabled_visual = True
         self._hovered = False
         self._badge_count = 0
+        self._dot_color: Optional[QColor] = None
         self.setFixedSize(size, size)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setFlat(True)
+
+    def setDotColor(self, hex_color: Optional[str]) -> None:
+        c = QColor(hex_color) if hex_color else None
+        self._dot_color = c if (c and c.isValid()) else None
+        self.update()
 
     def setBadgeCount(self, count: int) -> None:
         if count != self._badge_count:
@@ -918,6 +924,11 @@ class NusaIconButton(QPushButton):
             painter.drawLine(QPointF(cx - 6.0, cy), QPointF(cx + 6.0, cy))
             painter.drawLine(QPointF(cx - 6.0, cy + 4.2), QPointF(cx + 2.8, cy + 4.2))
 
+        if self._dot_color is not None:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(self._dot_color)
+            painter.drawEllipse(QPointF(w - 5.2, 5.2), 2.6, 2.6)
+
 
 class DockTabButton(QPushButton):
     """Calm Apple-style segmented dock pill button with optional status dot."""
@@ -1222,8 +1233,67 @@ class _UpdateDownloadBadge(QWidget):
         painter.drawLine(QPointF(cx - 5.4, cy + 6.4), QPointF(cx + 5.4, cy + 6.4))
 
 
+class _NotchUpdateProgressBar(QWidget):
+    """Sleek rounded sky-blue progress bar for the in-notch updating pill."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._percent = -1
+        self._phase = 0.0
+        self.setFixedSize(166, 14)
+
+        self._pulse_timer = QTimer(self)
+        self._pulse_timer.setInterval(33)
+        self._pulse_timer.timeout.connect(self._step_pulse)
+
+    def setPercent(self, percent: int) -> None:
+        self._percent = max(-1, min(100, int(percent)))
+        if self._percent < 0 and self.isVisible():
+            if not self._pulse_timer.isActive():
+                self._pulse_timer.start()
+        else:
+            self._pulse_timer.stop()
+        self.update()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self._percent < 0 and not self._pulse_timer.isActive():
+            self._pulse_timer.start()
+
+    def hideEvent(self, event) -> None:
+        self._pulse_timer.stop()
+        super().hideEvent(event)
+
+    def _step_pulse(self) -> None:
+        self._phase = (self._phase + 0.14) % (2.0 * math.pi)
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+
+        bar_h = 6.0
+        y = (float(self.height()) - bar_h) / 2.0
+        track_w = max(16.0, float(self.width()) - 2.0)
+        track = QRectF(1.0, y, track_w, bar_h)
+        painter.setBrush(QColor("#23252C"))
+        painter.drawRoundedRect(track, bar_h * 0.5, bar_h * 0.5)
+
+        if self._percent < 0:
+            fill_w = 8.0 + (18.0 * (0.5 + 0.5 * math.sin(self._phase)))
+        elif self._percent == 0:
+            fill_w = 8.0
+        else:
+            fill_w = max(8.0, track_w * (self._percent / 100.0))
+
+        fill = QRectF(1.0, y, min(track_w, fill_w), bar_h)
+        painter.setBrush(QColor("#5CC2FF"))
+        painter.drawRoundedRect(fill, bar_h * 0.5, bar_h * 0.5)
+
+
 class UpdateBannerWidget(QWidget):
-    """Compact NUSA/Apple-style in-notch update banner with Later and Update pills."""
+    """Compact NUSA/Apple-style in-notch update banner with prompt, progress, and error modes."""
 
     later_clicked = Signal()
     update_clicked = Signal()
@@ -1241,25 +1311,27 @@ class UpdateBannerWidget(QWidget):
         text_col.setContentsMargins(0, 0, 0, 0)
         text_col.setSpacing(1)
 
-        title = QLabel("Actualización disponible", self)
-        title.setStyleSheet(
+        self._title = QLabel("Actualización disponible", self)
+        self._title.setStyleSheet(
             "color: #FFFFFF; font-family: 'Segoe UI'; font-size: 13.5px; font-weight: 700;"
         )
 
         self._subtitle = QLabel("BentoBar está lista", self)
+        self._subtitle.setWordWrap(False)
         self._subtitle.setStyleSheet(
             "color: #8E8E9E; font-family: 'Segoe UI'; font-size: 11.5px; font-weight: 400;"
         )
 
-        text_col.addWidget(title)
+        text_col.addWidget(self._title)
         text_col.addWidget(self._subtitle)
         row.addLayout(text_col, 1)
 
-        btns = QHBoxLayout()
+        self._btns_wrap = QWidget(self)
+        btns = QHBoxLayout(self._btns_wrap)
         btns.setContentsMargins(0, 0, 0, 0)
         btns.setSpacing(8)
 
-        later_btn = QPushButton("Más tarde", self)
+        later_btn = QPushButton("Más tarde", self._btns_wrap)
         later_btn.setFixedHeight(34)
         later_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         later_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -1280,7 +1352,7 @@ class UpdateBannerWidget(QWidget):
         )
         later_btn.clicked.connect(self.later_clicked.emit)
 
-        update_btn = QPushButton("Actualizar", self)
+        update_btn = QPushButton("Actualizar", self._btns_wrap)
         update_btn.setFixedHeight(34)
         update_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         update_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -1303,14 +1375,84 @@ class UpdateBannerWidget(QWidget):
 
         btns.addWidget(later_btn)
         btns.addWidget(update_btn)
-        row.addLayout(btns)
+        row.addWidget(self._btns_wrap, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self._progress_bar = _NotchUpdateProgressBar(self)
+        self._progress_bar.hide()
+        row.addWidget(self._progress_bar, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self._close_btn = QPushButton("Cerrar", self)
+        self._close_btn.setFixedHeight(32)
+        self._close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._close_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._close_btn.setStyleSheet(
+            """
+            QPushButton {
+                background-color: #23242A;
+                color: #FFFFFF;
+                border: none;
+                border-radius: 16px;
+                padding: 0 14px;
+                font-family: 'Segoe UI';
+                font-size: 12px;
+                font-weight: 600;
+            }
+            QPushButton:hover { background-color: #2F3139; }
+            """
+        )
+        self._close_btn.clicked.connect(self.later_clicked.emit)
+        self._close_btn.hide()
+        row.addWidget(self._close_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+
+    def _elide_subtitle(self, text: str, max_chars: int = 44) -> str:
+        clean = " ".join((text or "").split())
+        if len(clean) > max_chars:
+            return clean[: max_chars - 1].rstrip() + "…"
+        return clean
 
     def setVersion(self, version: str) -> None:
         clean = (version or "").strip().lstrip("vV")
+        self._title.setText("Actualización disponible")
+        self._title.setStyleSheet(
+            "color: #FFFFFF; font-family: 'Segoe UI'; font-size: 13.5px; font-weight: 700;"
+        )
+        self._subtitle.setStyleSheet(
+            "color: #8E8E9E; font-family: 'Segoe UI'; font-size: 11.5px; font-weight: 400;"
+        )
         if clean:
             self._subtitle.setText(f"BentoBar v{clean} está lista")
         else:
             self._subtitle.setText("Nueva versión lista")
+        self._progress_bar.hide()
+        self._close_btn.hide()
+        self._btns_wrap.show()
+
+    def setUpdating(self, status_text: str = "Obteniendo actualización...", percent: int = -1) -> None:
+        self._title.setText("Actualizando BentoBar")
+        self._title.setStyleSheet(
+            "color: #FFFFFF; font-family: 'Segoe UI'; font-size: 13.5px; font-weight: 700;"
+        )
+        self._subtitle.setStyleSheet(
+            "color: #8E8E9E; font-family: 'Segoe UI'; font-size: 11.5px; font-weight: 400;"
+        )
+        self._subtitle.setText(self._elide_subtitle(status_text or "Obteniendo actualización...", 38))
+        self._btns_wrap.hide()
+        self._close_btn.hide()
+        self._progress_bar.show()
+        self._progress_bar.setPercent(percent)
+
+    def setError(self, message: str) -> None:
+        self._title.setText("Error al actualizar")
+        self._title.setStyleSheet(
+            "color: #FF8A8A; font-family: 'Segoe UI'; font-size: 13.5px; font-weight: 700;"
+        )
+        self._subtitle.setStyleSheet(
+            "color: #B4A2A2; font-family: 'Segoe UI'; font-size: 11.5px; font-weight: 400;"
+        )
+        self._subtitle.setText(self._elide_subtitle(message or "No se pudo completar la actualización.", 46))
+        self._btns_wrap.hide()
+        self._progress_bar.hide()
+        self._close_btn.show()
 
 
 class PageDotDockWidget(QWidget):

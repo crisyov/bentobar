@@ -32,13 +32,21 @@ from src.ui.notch_window import NotchState, NusaNotchWindow
 from src.ui.tray import NusaTrayIcon
 from src.ui.update_dialog import UpdateDialog
 from src.utils.autostart import is_autostart_enabled, set_autostart_enabled
-from src.utils.updater import check_for_updates
+from src.utils.updater import check_for_updates, download_and_apply_update, relaunch_app
 
 
 class _StartupUpdateBridge(QObject):
     """Marshals background startup update result safely to the Qt main thread."""
 
     update_found = Signal(object)
+
+
+class _InNotchUpdaterBridge(QObject):
+    """Marshals in-notch download progress and completion safely to the Qt main thread."""
+
+    progress_text = Signal(str)
+    progress_percent = Signal(int)
+    install_done = Signal(bool, str)
 
 
 def _run_self_check(out_file: str = "") -> int:
@@ -350,7 +358,12 @@ def main() -> int:
         set_autostart_enabled(enabled, project_root)
 
     latest_update_info: dict[str, Optional[object]] = {"info": None}
-    notified_versions: set[str] = set()
+    bell_notified_versions: set[str] = set()
+    update_state: dict[str, object] = {
+        "running": False,
+        "msg": "Obteniendo actualización...",
+        "pct": -1,
+    }
 
     def open_update_dialog(auto_start: bool = False) -> None:
         init_info = latest_update_info["info"] if auto_start else None
@@ -359,27 +372,84 @@ def main() -> int:
         dlg.exec()
 
     update_bridge = _StartupUpdateBridge()
+    in_notch_bridge = _InNotchUpdaterBridge()
+
+    def on_in_notch_progress_text(msg: str) -> None:
+        if not update_state["running"]:
+            return
+        update_state["msg"] = msg
+        notch.show_update_progress(msg, int(update_state["pct"]))
+
+    def on_in_notch_progress_percent(pct: int) -> None:
+        if not update_state["running"]:
+            return
+        update_state["pct"] = int(pct)
+        notch.show_update_progress(str(update_state["msg"]), int(pct))
+
+    def on_in_notch_install_done(ok: bool, msg: str) -> None:
+        if ok:
+            notch.show_update_progress("Instalando y reiniciando...", 100)
+            relaunch_app(project_root)
+            QTimer.singleShot(850, shutdown)
+        else:
+            update_state["running"] = False
+            update_state["pct"] = -1
+            notch.show_update_error(msg)
+
+    in_notch_bridge.progress_text.connect(on_in_notch_progress_text)
+    in_notch_bridge.progress_percent.connect(on_in_notch_progress_percent)
+    in_notch_bridge.install_done.connect(on_in_notch_install_done)
+
+    def start_in_notch_update() -> None:
+        if update_state["running"]:
+            return
+        update_state["running"] = True
+        update_state["msg"] = "Obteniendo actualización..."
+        update_state["pct"] = -1
+        notch.show_update_progress("Obteniendo actualización...", -1)
+
+        def worker() -> None:
+            info = latest_update_info["info"]
+            if info is None or not getattr(info, "has_update", False):
+                info = check_for_updates()
+                latest_update_info["info"] = info
+            if info.error:
+                in_notch_bridge.install_done.emit(False, info.error)
+                return
+            if not info.has_update:
+                in_notch_bridge.install_done.emit(
+                    False, f"Ya tienes la última versión (v{info.latest_version})."
+                )
+                return
+            ok, msg = download_and_apply_update(
+                info,
+                project_root,
+                on_progress=in_notch_bridge.progress_text.emit,
+                on_percent=in_notch_bridge.progress_percent.emit,
+            )
+            in_notch_bridge.install_done.emit(ok, msg)
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def on_startup_update_found(info) -> None:
-        if not info.has_update:
+        if not info.has_update or update_state["running"]:
             return
         latest_update_info["info"] = info
-        if info.latest_version in notified_versions:
-            return
-        notified_versions.add(info.latest_version)
-        notif_monitor.inject_external_notification(
-            NotificationItem(
-                notif_id=-9999,
-                app_id="BentoBar.Update",
-                app_name="BentoBar",
-                app_color="#5CC2FF",
-                title=f"Actualización disponible: v{info.latest_version}",
-                body="Haz clic aquí para ver las novedades e instalarla.",
-                timestamp_str="GitHub",
-                is_read=False,
-            ),
-            emit_toast=False,
-        )
+        if info.latest_version not in bell_notified_versions:
+            bell_notified_versions.add(info.latest_version)
+            notif_monitor.inject_external_notification(
+                NotificationItem(
+                    notif_id=-9999,
+                    app_id="BentoBar.Update",
+                    app_name="BentoBar",
+                    app_color="#5CC2FF",
+                    title=f"Actualización disponible: v{info.latest_version}",
+                    body="Haz clic aquí para actualizar ahora.",
+                    timestamp_str="GitHub",
+                    is_read=False,
+                ),
+                emit_toast=False,
+            )
         notch.show_update_banner(info.latest_version)
 
     update_bridge.update_found.connect(on_startup_update_found)
@@ -396,8 +466,8 @@ def main() -> int:
     notch.detach_lyrics_requested.connect(open_floating_lyrics)
     notch.suppress_toasts_toggled.connect(on_suppress_toasts_toggled)
     notch.open_dnd_requested.connect(open_windows_dnd_settings)
-    notch.update_notification_clicked.connect(lambda: open_update_dialog(auto_start=False))
-    notch.update_now_requested.connect(lambda: open_update_dialog(auto_start=True))
+    notch.update_notification_clicked.connect(start_in_notch_update)
+    notch.update_now_requested.connect(start_in_notch_update)
     notch.audio_bridge_requested.connect(open_audio_dialog)
 
     floating_lyrics.offset_changed.connect(on_offset_changed)
@@ -483,21 +553,23 @@ def main() -> int:
 
         QTimer.singleShot(200, lambda: notch.set_state(NotchState.MUSIC_PEEK))
         QTimer.singleShot(450, lambda: notch.set_state(NotchState.HIDDEN_STUB))
-        QTimer.singleShot(650, lambda: notch.show_update_banner("1.9.0"))
-        QTimer.singleShot(950, lambda: notch.show_notification_toast(demo_lightshot))
-        QTimer.singleShot(1200, lambda: notch.set_state(NotchState.EXPANDED))
-        QTimer.singleShot(1450, lambda: notch.set_state(NotchState.LYRICS))
-        QTimer.singleShot(1750, open_floating_lyrics)
-        QTimer.singleShot(2000, lambda: notch.set_state(NotchState.NOTIFICATIONS))
-        QTimer.singleShot(2300, lambda: notch.set_state(NotchState.COLLAPSED))
-        QTimer.singleShot(2600, shutdown)
+        QTimer.singleShot(650, lambda: notch.show_update_banner("1.9.1"))
+        QTimer.singleShot(850, lambda: notch.show_update_progress("Descargando v1.9.1... 45%", 45))
+        QTimer.singleShot(1050, lambda: notch.show_update_error("Prueba de cierre"))
+        QTimer.singleShot(1200, lambda: notch.show_notification_toast(demo_lightshot))
+        QTimer.singleShot(1400, lambda: notch.set_state(NotchState.EXPANDED))
+        QTimer.singleShot(1650, lambda: notch.set_state(NotchState.LYRICS))
+        QTimer.singleShot(1900, open_floating_lyrics)
+        QTimer.singleShot(2100, lambda: notch.set_state(NotchState.NOTIFICATIONS))
+        QTimer.singleShot(2350, lambda: notch.set_state(NotchState.COLLAPSED))
+        QTimer.singleShot(2650, shutdown)
     else:
         controller.start()
         phone_audio.start()
         notif_monitor.start()
         QTimer.singleShot(6000, start_silent_update_check)
         periodic_update_timer = QTimer(notch)
-        periodic_update_timer.setInterval(1_800_000)  # 30 minutes
+        periodic_update_timer.setInterval(600_000)  # 10 minutes
         periodic_update_timer.timeout.connect(start_silent_update_check)
         periodic_update_timer.start()
 
