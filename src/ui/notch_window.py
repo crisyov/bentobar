@@ -97,38 +97,44 @@ class _PlaceholderPage(QWidget):
     def __init__(self, title: str, subtitle: str = "Próximamente", parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.setStyleSheet("background: transparent;")
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 12, 16, 12)
-        lay.setSpacing(6)
-        lay.addStretch(1)
+        self._lay = QVBoxLayout(self)
+        self._lay.setContentsMargins(16, 10, 16, 10)
+        self._lay.setSpacing(6)
+        self._lay.addStretch(1)
 
-        card = QFrame(self)
-        card.setStyleSheet(
-            "QFrame { background: rgba(255,255,255,0.035); "
-            "border: 1px dashed rgba(255,255,255,0.12); border-radius: 16px; }"
+        self._card = QFrame(self)
+        self._card_lay = QVBoxLayout(self._card)
+        self._card_lay.setContentsMargins(18, 20, 18, 20)
+        self._card_lay.setSpacing(4)
+
+        self._t_lbl = QLabel(title, self._card)
+        self._t_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        self._s_lbl = QLabel(subtitle, self._card)
+        self._s_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        self._card_lay.addWidget(self._t_lbl)
+        self._card_lay.addWidget(self._s_lbl)
+        self._lay.addWidget(self._card)
+        self._lay.addStretch(1)
+        self.setScale(1.0)
+
+    def setScale(self, scale: float) -> None:
+        s = max(0.8, float(scale))
+        self._lay.setContentsMargins(int(round(16 * s)), int(round(10 * s)), int(round(16 * s)), int(round(10 * s)))
+        self._card.setStyleSheet(
+            f"QFrame {{ background: rgba(255,255,255,0.035); "
+            f"border: 1px dashed rgba(255,255,255,0.12); border-radius: {int(round(16 * s))}px; }}"
         )
-        cl = QVBoxLayout(card)
-        cl.setContentsMargins(18, 22, 18, 22)
-        cl.setSpacing(4)
-
-        t_lbl = QLabel(title, card)
-        t_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        t_lbl.setStyleSheet(
+        self._card_lay.setContentsMargins(int(round(18 * s)), int(round(20 * s)), int(round(18 * s)), int(round(20 * s)))
+        self._t_lbl.setStyleSheet(
             "background: transparent; border: none; color: #E4E4EE; "
-            "font-family: 'Segoe UI'; font-size: 14px; font-weight: 700;"
+            f"font-family: 'Segoe UI'; font-size: {round(14.0 * s, 1)}px; font-weight: 700;"
         )
-
-        s_lbl = QLabel(subtitle, card)
-        s_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        s_lbl.setStyleSheet(
+        self._s_lbl.setStyleSheet(
             "background: transparent; border: none; color: #7C7C8E; "
-            "font-family: 'Segoe UI'; font-size: 11.5px; font-weight: 500;"
+            f"font-family: 'Segoe UI'; font-size: {round(11.5 * s, 1)}px; font-weight: 500;"
         )
-
-        cl.addWidget(t_lbl)
-        cl.addWidget(s_lbl)
-        lay.addWidget(card)
-        lay.addStretch(1)
 
 
 class NusaNotchWindow(QWidget):
@@ -157,7 +163,7 @@ class NusaNotchWindow(QWidget):
     audio_bridge_requested = Signal()
 
     BASE_CANVAS_W = 540
-    BASE_CANVAS_H = 516
+    BASE_CANVAS_H = 512
 
     BASE_EAR_W = 14
     BASE_STUB_W = 68
@@ -174,9 +180,9 @@ class NusaNotchWindow(QWidget):
     BASE_TOAST_W = 516
     BASE_TOAST_H = 114
     BASE_EXPANDED_W = 486
-    BASE_EXPANDED_H = 200
-    BASE_CAROUSEL_H = 158
-    BASE_DRAWER_H = 476
+    BASE_EXPANDED_H = 190
+    BASE_CAROUSEL_H = 152
+    BASE_DRAWER_H = 472
 
     CANVAS_W = BASE_CANVAS_W
     CANVAS_H = BASE_CANVAS_H
@@ -227,6 +233,9 @@ class NusaNotchWindow(QWidget):
         self._unread_count = 0
         self._unread_accent_color = "#FF5A5F"
         self._update_in_progress = False
+        self._hdr_dot_bg = "#1B2838"
+        self._hdr_dot_border = "#4C88D0"
+        self._placeholder_pages: list[_PlaceholderPage] = []
         self._volume_ctrl = SystemVolumeController()
 
         # Activity / auto-hide / browser-overlap / peek tracking
@@ -279,7 +288,8 @@ class NusaNotchWindow(QWidget):
         self._pill_host = QWidget(self)
         self._pill_host.setStyleSheet("background: transparent;")
         root = QVBoxLayout(self._pill_host)
-        root.setContentsMargins(14, 0, 14, 10)
+        self._root_layout = root
+        root.setContentsMargins(14, 0, 14, 8)
         root.setSpacing(0)
 
         self._host_opacity = QGraphicsOpacityEffect(self._pill_host)
@@ -441,6 +451,7 @@ class NusaNotchWindow(QWidget):
         cw_lay.setSpacing(0)
 
         carousel_row = QHBoxLayout()
+        self._carousel_row = carousel_row
         carousel_row.setContentsMargins(0, 0, 0, 0)
         carousel_row.setSpacing(2)
 
@@ -462,11 +473,13 @@ class NusaNotchWindow(QWidget):
 
         self._player_body = QWidget(self._carousel)
         el = QVBoxLayout(self._player_body)
-        el.setContentsMargins(6, 10, 6, 0)
-        el.setSpacing(6)
+        self._player_layout = el
+        el.setContentsMargins(6, 10, 6, 2)
+        el.setSpacing(9)
 
         # Zone A: Compact NUSA-style Cover + Inline Clock/Actions + Title/Artist
         top_row = QHBoxLayout()
+        self._top_row = top_row
         top_row.setContentsMargins(0, 0, 0, 0)
         top_row.setSpacing(12)
 
@@ -475,11 +488,13 @@ class NusaNotchWindow(QWidget):
         top_row.addWidget(self._cover, 0, Qt.AlignmentFlag.AlignVCenter)
 
         info_col = QVBoxLayout()
-        info_col.setContentsMargins(0, 1, 0, 1)
-        info_col.setSpacing(1)
+        self._info_col = info_col
+        info_col.setContentsMargins(0, 0, 0, 0)
+        info_col.setSpacing(2)
 
         # Row 1: Inline clock dot + date/time + compact utility icons
         hdr_inline = QHBoxLayout()
+        self._hdr_inline = hdr_inline
         hdr_inline.setContentsMargins(0, 0, 0, 0)
         hdr_inline.setSpacing(5)
 
@@ -525,12 +540,16 @@ class NusaNotchWindow(QWidget):
 
         # Row 2: Title + Like heart
         title_row = QHBoxLayout()
+        self._title_row = title_row
         title_row.setContentsMargins(0, 0, 0, 0)
         title_row.setSpacing(6)
 
         self._title_lbl = MarqueeLabel(self._player_body)
-        self._title_lbl.setMinimumHeight(22)
-        self._title_lbl.setCustomFont(QFont("Segoe UI", 14.0, QFont.Weight.Bold))
+        self._title_lbl.setMinimumHeight(23)
+        tf = QFont("Segoe UI")
+        tf.setPointSizeF(14.0)
+        tf.setWeight(QFont.Weight.Bold)
+        self._title_lbl.setCustomFont(tf)
         self._title_lbl.setTextColor(QColor("#FFFFFF"))
         self._title_lbl.setText("Sin reproducción")
 
@@ -546,12 +565,15 @@ class NusaNotchWindow(QWidget):
         # Row 3: Artist
         self._artist_lbl = MarqueeLabel(self._player_body)
         self._artist_lbl.setMinimumHeight(18)
-        self._artist_lbl.setCustomFont(QFont("Segoe UI", 11.0, QFont.Weight.Normal))
+        af = QFont("Segoe UI")
+        af.setPointSizeF(11.0)
+        self._artist_lbl.setCustomFont(af)
         self._artist_lbl.setTextColor(QColor("#9A9AA8"))
         self._artist_lbl.setText("Conecta tu celular por USB o reproduce música")
         info_col.addWidget(self._artist_lbl)
 
         top_row.addLayout(info_col, 1)
+        top_row.setAlignment(info_col, Qt.AlignmentFlag.AlignVCenter)
         el.addLayout(top_row)
 
         # Off-screen spectrum engine (bars render ONLY in minimized HIDDEN_STUB)
@@ -560,6 +582,7 @@ class NusaNotchWindow(QWidget):
 
         # Zone B: Interactive Apple-style scrubber row
         prog_row = QHBoxLayout()
+        self._prog_row = prog_row
         prog_row.setSpacing(8)
 
         time_style = "color: #8E8E9E; font-family: 'Segoe UI'; font-size: 11px; font-weight: 600;"
@@ -583,6 +606,7 @@ class NusaNotchWindow(QWidget):
 
         # Zone C: Single clean Controls row ([Lyrics] [Queue]  [Shuffle][-10][Prev][Play][Next][+10][Repeat]  [Volume])
         ctrl_row = QHBoxLayout()
+        self._ctrl_row = ctrl_row
         ctrl_row.setContentsMargins(0, 0, 0, 0)
         ctrl_row.setSpacing(6)
 
@@ -668,14 +692,13 @@ class NusaNotchWindow(QWidget):
         ctrl_row.addStretch(1)
         ctrl_row.addWidget(self._vol_btn)
         el.addLayout(ctrl_row)
-        el.addStretch(1)
 
         # Populate carousel: Page 0 = Music Player, Pages 1-4 = future placeholders
         self._carousel.addPage(self._player_body)
-        self._carousel.addPage(_PlaceholderPage("Temporizador", "Próximamente"))
-        self._carousel.addPage(_PlaceholderPage("Recordatorios", "Próximamente"))
-        self._carousel.addPage(_PlaceholderPage("Bandeja rápida", "Próximamente"))
-        self._carousel.addPage(_PlaceholderPage("Tareas", "Próximamente"))
+        for p_title in ("Temporizador", "Recordatorios", "Bandeja rápida", "Tareas"):
+            page = _PlaceholderPage(p_title, "Próximamente")
+            self._placeholder_pages.append(page)
+            self._carousel.addPage(page)
 
         # Hover-expanding bottom page indicator pill (dots -> icons)
         self._page_dock = PageDotDockWidget(num_pages=5, parent=self._carousel_wrap)
@@ -843,6 +866,27 @@ class NusaNotchWindow(QWidget):
         self._apply_scale_metrics(immediate=False)
         self._sync_tab_watcher_params()
 
+    def _apply_dot_styles(self) -> None:
+        s = self._scale
+        d_hdr = max(8, int(round(11 * s)))
+        d_p = max(8, int(round(10 * s)))
+        d_mini = max(8, int(round(11 * s)))
+        bw = max(1.5, round(2.0 * s, 1))
+        self._hdr_dot.setFixedSize(d_hdr, d_hdr)
+        self._hdr_dot.setStyleSheet(
+            f"background-color: {self._hdr_dot_bg}; border: {bw}px solid {self._hdr_dot_border}; "
+            f"border-radius: {d_hdr // 2}px;"
+        )
+        self._player_hdr_dot.setFixedSize(d_p, d_p)
+        self._player_hdr_dot.setStyleSheet(
+            f"background-color: {self._hdr_dot_bg}; border: {bw}px solid {self._hdr_dot_border}; "
+            f"border-radius: {d_p // 2}px;"
+        )
+        self._mini_dot.setFixedSize(d_mini, d_mini)
+        self._mini_dot.setStyleSheet(
+            f"background-color: #253042; border: {bw}px solid #4880C8; border-radius: {d_mini // 2}px;"
+        )
+
     def _apply_scale_metrics(self, immediate: bool = False) -> None:
         geo = self._target_screen_geometry()
         raw_s = resolve_notch_scale(self._notch_scale_mode, geo.width())
@@ -872,12 +916,142 @@ class NusaNotchWindow(QWidget):
         self.EXPANDED_H = int(round(self.BASE_EXPANDED_H * s))
         self.DRAWER_H = int(round(self.BASE_DRAWER_H * s))
 
-        # Scale key inner elements proportionally so larger presets feel balanced
+        # Root margins
+        pad_x = int(round(14 * s))
+        pad_bot = int(round(8 * s))
+        self._root_layout.setContentsMargins(pad_x, 0, pad_x, pad_bot)
+
+        # Collapsed bar
+        self._collapsed_bar.setFixedHeight(self.COLLAPSED_H)
+        mini_cov = int(round(21 * s))
+        self._mini_cover.setFixedSize(mini_cov, mini_cov)
+        self._mini_cover.setRadius(int(round(5 * s)))
+        self._mini_clock.setStyleSheet(
+            f"color: #FFFFFF; font-family: 'Segoe UI'; font-size: {round(14.5 * s, 1)}px; font-weight: 700;"
+        )
+        self._mini_eq.setFixedSize(int(round(18 * s)), int(round(14 * s)))
+
+        # Music peek bar
+        self._music_peek_bar.setFixedHeight(self.PEEK_H - pad_bot)
+        peek_cov = int(round(48 * s))
+        self._peek_cover.setFixedSize(peek_cov, peek_cov)
+        self._peek_cover.setRadius(int(round(10 * s)))
+        pf_t = QFont("Segoe UI")
+        pf_t.setPointSizeF(13.0 * s)
+        pf_t.setWeight(QFont.Weight.Bold)
+        self._peek_title.setCustomFont(pf_t)
+        self._peek_title.setMinimumHeight(int(round(22 * s)))
+        pf_a = QFont("Segoe UI")
+        pf_a.setPointSizeF(10.5 * s)
+        self._peek_artist.setCustomFont(pf_a)
+        self._peek_artist.setMinimumHeight(int(round(18 * s)))
+        self._peek_eq.setFixedSize(int(round(22 * s)), int(round(16 * s)))
+
+        # Update banner
+        self._update_banner.setFixedHeight(self.UPDATE_H - pad_bot)
+        self._update_banner.setScale(s)
+
+        # Standalone notifications header
+        self._header_bar.setFixedHeight(int(round(32 * s)))
+        self._hdr_datetime.setStyleSheet(
+            f"color: #ECECF3; font-family: 'Segoe UI'; font-size: {round(13.0 * s, 1)}px; font-weight: 600;"
+        )
+        for btn in (self._bell_btn, self._detect_btn, self._pin_btn):
+            btn.setScale(s)
+
+        # Carousel & player layout
+        self._carousel_row.setSpacing(int(round(2 * s)))
+        self._page_prev_btn.setScale(s)
+        self._page_next_btn.setScale(s)
+        self._carousel.setFixedHeight(int(round(self.BASE_CAROUSEL_H * s)))
+        self._page_dock.setScale(s)
+
+        self._player_layout.setContentsMargins(
+            int(round(6 * s)), int(round(10 * s)), int(round(6 * s)), int(round(2 * s))
+        )
+        self._player_layout.setSpacing(int(round(9 * s)))
+        self._top_row.setSpacing(int(round(12 * s)))
+        self._info_col.setSpacing(int(round(2 * s)))
+        self._hdr_inline.setSpacing(int(round(5 * s)))
+        self._title_row.setSpacing(int(round(6 * s)))
+        self._prog_row.setSpacing(int(round(8 * s)))
+        self._ctrl_row.setSpacing(int(round(6 * s)))
+
         cov_sz = int(round(64 * s))
         self._cover.setFixedSize(cov_sz, cov_sz)
-        self._carousel.setFixedHeight(int(round(self.BASE_CAROUSEL_H * s)))
-        play_sz = int(round(36 * s))
-        self._play_btn.setFixedSize(play_sz, play_sz)
+        self._cover.setRadius(int(round(14 * s)))
+
+        self._player_hdr_datetime.setStyleSheet(
+            f"color: #ECECF3; font-family: 'Segoe UI'; font-size: {round(12.5 * s, 1)}px; font-weight: 500;"
+        )
+        for btn in (
+            self._player_bell_btn,
+            self._audio_btn,
+            self._player_detect_btn,
+            self._player_pin_btn,
+            self._like_btn,
+        ):
+            btn.setScale(s)
+
+        tf = QFont("Segoe UI")
+        tf.setPointSizeF(14.0 * s)
+        tf.setWeight(QFont.Weight.Bold)
+        self._title_lbl.setCustomFont(tf)
+        self._title_lbl.setMinimumHeight(int(round(23 * s)))
+
+        af = QFont("Segoe UI")
+        af.setPointSizeF(11.0 * s)
+        self._artist_lbl.setCustomFont(af)
+        self._artist_lbl.setMinimumHeight(int(round(18 * s)))
+
+        t_style = (
+            f"color: #8E8E9E; font-family: 'Segoe UI'; font-size: {round(11.0 * s, 1)}px; font-weight: 600;"
+        )
+        self._elapsed_lbl.setStyleSheet(t_style)
+        self._elapsed_lbl.setFixedWidth(int(round(38 * s)))
+        self._rem_lbl.setStyleSheet(t_style)
+        self._rem_lbl.setFixedWidth(int(round(44 * s)))
+        self._progress_bar.setScale(s)
+
+        for btn in (
+            self._lyrics_btn,
+            self._queue_btn,
+            self._shuffle_btn,
+            self._back10_btn,
+            self._prev_btn,
+            self._play_btn,
+            self._next_btn,
+            self._fwd10_btn,
+            self._repeat_btn,
+            self._vol_btn,
+        ):
+            btn.setScale(s)
+
+        pill_h = int(round(26 * s))
+        self._detect_pill.setFixedHeight(pill_h)
+        self._detect_pill.setStyleSheet(
+            f"""
+            QPushButton {{
+                background-color: rgba(255, 255, 255, 0.08);
+                color: #DCDCE6;
+                border: 1px solid rgba(255, 255, 255, 0.08);
+                border-radius: {pill_h // 2}px;
+                padding: 0 {int(round(13 * s))}px;
+                font-family: 'Segoe UI';
+                font-size: {round(11.0 * s, 1)}px;
+                font-weight: 600;
+            }}
+            QPushButton:hover {{
+                background-color: rgba(255, 255, 255, 0.16);
+                color: #FFFFFF;
+            }}
+            """
+        )
+
+        for page in self._placeholder_pages:
+            page.setScale(s)
+
+        self._apply_dot_styles()
 
         self.setFixedSize(self.CANVAS_W, self.CANVAS_H)
         self._place_fixed_canvas()
@@ -1537,10 +1711,9 @@ class NusaNotchWindow(QWidget):
             self._source_badge.setVisible(bool(t.source_label))
             self._player_source_badge.setText(t.source_label or "")
             self._cover.setToolTip(t.source_label or "")
-            dot_color = "#5CE1A6" if t.playback_state == PlaybackState.PLAYING else "#E5B55C"
-            dot_style = f"background-color: #10281E; border: 2px solid {dot_color}; border-radius: 5px;"
-            self._hdr_dot.setStyleSheet(dot_style)
-            self._player_hdr_dot.setStyleSheet(dot_style)
+            self._hdr_dot_bg = "#10281E"
+            self._hdr_dot_border = "#5CE1A6" if t.playback_state == PlaybackState.PLAYING else "#E5B55C"
+            self._apply_dot_styles()
             self._play_btn.setIconName(
                 "pause" if t.playback_state == PlaybackState.PLAYING else "play"
             )
@@ -1561,9 +1734,9 @@ class NusaNotchWindow(QWidget):
             self._source_badge.hide()
             self._player_source_badge.setText("")
             self._cover.setToolTip("")
-            idle_dot_style = "background-color: #1B2838; border: 2px solid #4C88D0; border-radius: 5px;"
-            self._hdr_dot.setStyleSheet(idle_dot_style)
-            self._player_hdr_dot.setStyleSheet(idle_dot_style)
+            self._hdr_dot_bg = "#1B2838"
+            self._hdr_dot_border = "#4C88D0"
+            self._apply_dot_styles()
             self._play_btn.setIconName("play")
             self._like_btn.hide()
 

@@ -113,6 +113,10 @@ class RoundedCoverLabel(QWidget):
         self._pixmap: Optional[QPixmap] = None
         self._scaled: Optional[QPixmap] = None
 
+    def setRadius(self, radius: int) -> None:
+        self._radius = max(2, int(radius))
+        self.update()
+
     def setPixmapBytes(self, data: Optional[bytes]) -> None:
         if not data:
             self._pixmap = None
@@ -402,8 +406,14 @@ class NotchProgressBar(QWidget):
         self._seekable = False
         self._hovered = False
         self._dragging = False
+        self._scale = 1.0
         self.setFixedHeight(16)
         self.setMouseTracking(True)
+
+    def setScale(self, scale: float) -> None:
+        self._scale = max(0.8, float(scale))
+        self.setFixedHeight(int(round(16 * self._scale)))
+        self.update()
 
     def setSeekable(self, seekable: bool) -> None:
         self._seekable = bool(seekable)
@@ -470,8 +480,9 @@ class NotchProgressBar(QWidget):
         painter.setPen(Qt.PenStyle.NoPen)
 
         active_scrubber = self._seekable and (self._hovered or self._dragging)
-        bar_h = 6.0 if active_scrubber else 4.0
-        pad = 4.0
+        s = self._scale
+        bar_h = (6.0 if active_scrubber else 4.0) * s
+        pad = 4.0 * s
         track_w = max(8.0, float(self.width()) - 2.0 * pad)
         y = (self.height() - bar_h) / 2.0
         track_rect = QRectF(pad, y, track_w, bar_h)
@@ -488,7 +499,7 @@ class NotchProgressBar(QWidget):
             tx = pad + track_w * self._progress
             ty = self.height() / 2.0
             painter.setBrush(QColor("#FFFFFF"))
-            painter.drawEllipse(QPointF(tx, ty), 5.5, 5.5)
+            painter.drawEllipse(QPointF(tx, ty), 5.5 * s, 5.5 * s)
 
 
 class NusaIconButton(QPushButton):
@@ -509,10 +520,16 @@ class NusaIconButton(QPushButton):
         self._hovered = False
         self._badge_count = 0
         self._dot_color: Optional[QColor] = None
-        self.setFixedSize(size, size)
+        self._base_size = max(16, int(size))
+        self.setFixedSize(self._base_size, self._base_size)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setFlat(True)
+
+    def setScale(self, scale: float) -> None:
+        sz = max(16, int(round(self._base_size * max(0.8, float(scale)))))
+        self.setFixedSize(sz, sz)
+        self.update()
 
     def setDotColor(self, hex_color: Optional[str]) -> None:
         c = QColor(hex_color) if hex_color else None
@@ -555,9 +572,10 @@ class NusaIconButton(QPushButton):
 
         w = float(self.width())
         h = float(self.height())
+        gs = min(w, h) / float(self._base_size)
 
         if self._hero_circle:
-            painter.setPen(QPen(QColor(255, 255, 255, 36 if self._hovered else 22), 1.0))
+            painter.setPen(QPen(QColor(255, 255, 255, 36 if self._hovered else 22), max(1.0, 1.0 * gs)))
             painter.setBrush(
                 QColor(255, 255, 255, 58 if self._hovered else 38)
             )
@@ -565,11 +583,11 @@ class NusaIconButton(QPushButton):
         elif self._hovered and self._enabled_visual:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(255, 255, 255, 26))
-            painter.drawRoundedRect(QRectF(1, 1, w - 2, h - 2), 8, 8)
+            painter.drawRoundedRect(QRectF(1, 1, w - 2, h - 2), 8.0 * gs, 8.0 * gs)
         elif self._active:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(255, 255, 255, 20))
-            painter.drawRoundedRect(QRectF(1, 1, w - 2, h - 2), 8, 8)
+            painter.drawRoundedRect(QRectF(1, 1, w - 2, h - 2), 8.0 * gs, 8.0 * gs)
 
         if self._active:
             fg = QColor("#5CE1A6")
@@ -583,6 +601,11 @@ class NusaIconButton(QPushButton):
         cx = w / 2.0
         cy = h / 2.0
         name = self._icon_name
+
+        painter.save()
+        painter.translate(cx, cy)
+        painter.scale(gs, gs)
+        painter.translate(-cx, -cy)
 
         if name == "lyrics":
             # Speech bubble with quote marks like NUSA screenshot
@@ -924,10 +947,12 @@ class NusaIconButton(QPushButton):
             painter.drawLine(QPointF(cx - 6.0, cy), QPointF(cx + 6.0, cy))
             painter.drawLine(QPointF(cx - 6.0, cy + 4.2), QPointF(cx + 2.8, cy + 4.2))
 
+        painter.restore()
+
         if self._dot_color is not None:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(self._dot_color)
-            painter.drawEllipse(QPointF(w - 5.2, 5.2), 2.6, 2.6)
+            painter.drawEllipse(QPointF(w - 5.2 * gs, 5.2 * gs), 2.6 * gs, 2.6 * gs)
 
 
 class DockTabButton(QPushButton):
@@ -1219,6 +1244,11 @@ class _UpdateDownloadBadge(QWidget):
 
         cx = s / 2.0
         cy = s / 2.0
+        gs = s / 36.0
+        painter.save()
+        painter.translate(cx, cy)
+        painter.scale(gs, gs)
+        painter.translate(-cx, -cy)
         pen = QPen(QColor("#5CC2FF"), 1.9)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
@@ -1231,6 +1261,7 @@ class _UpdateDownloadBadge(QWidget):
         painter.drawLine(QPointF(cx + 4.0, cy - 1.0), QPointF(cx, cy + 3.0))
         # Tray baseline
         painter.drawLine(QPointF(cx - 5.4, cy + 6.4), QPointF(cx + 5.4, cy + 6.4))
+        painter.restore()
 
 
 class _NotchUpdateProgressBar(QWidget):
@@ -1240,11 +1271,17 @@ class _NotchUpdateProgressBar(QWidget):
         super().__init__(parent)
         self._percent = -1
         self._phase = 0.0
+        self._scale = 1.0
         self.setFixedSize(166, 14)
 
         self._pulse_timer = QTimer(self)
         self._pulse_timer.setInterval(33)
         self._pulse_timer.timeout.connect(self._step_pulse)
+
+    def setScale(self, scale: float) -> None:
+        self._scale = max(0.8, float(scale))
+        self.setFixedSize(int(round(166 * self._scale)), int(round(14 * self._scale)))
+        self.update()
 
     def setPercent(self, percent: int) -> None:
         self._percent = max(-1, min(100, int(percent)))
@@ -1273,19 +1310,21 @@ class _NotchUpdateProgressBar(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
 
-        bar_h = 6.0
+        s = self._scale
+        bar_h = 6.0 * s
         y = (float(self.height()) - bar_h) / 2.0
         track_w = max(16.0, float(self.width()) - 2.0)
         track = QRectF(1.0, y, track_w, bar_h)
         painter.setBrush(QColor("#23252C"))
         painter.drawRoundedRect(track, bar_h * 0.5, bar_h * 0.5)
 
+        min_cap = 8.0 * s
         if self._percent < 0:
-            fill_w = 8.0 + (18.0 * (0.5 + 0.5 * math.sin(self._phase)))
+            fill_w = min_cap + ((18.0 * s) * (0.5 + 0.5 * math.sin(self._phase)))
         elif self._percent == 0:
-            fill_w = 8.0
+            fill_w = min_cap
         else:
-            fill_w = max(8.0, track_w * (self._percent / 100.0))
+            fill_w = max(min_cap, track_w * (self._percent / 100.0))
 
         fill = QRectF(1.0, y, min(track_w, fill_w), bar_h)
         painter.setBrush(QColor("#5CC2FF"))
@@ -1300,109 +1339,138 @@ class UpdateBannerWidget(QWidget):
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
-        row = QHBoxLayout(self)
-        row.setContentsMargins(4, 8, 4, 4)
-        row.setSpacing(12)
+        self._scale = 1.0
+        self._mode = "prompt"
+        self._row = QHBoxLayout(self)
+        self._row.setContentsMargins(4, 8, 4, 4)
+        self._row.setSpacing(12)
 
-        badge = _UpdateDownloadBadge(size=36, parent=self)
-        row.addWidget(badge, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._badge = _UpdateDownloadBadge(size=36, parent=self)
+        self._row.addWidget(self._badge, 0, Qt.AlignmentFlag.AlignVCenter)
 
         text_col = QVBoxLayout()
         text_col.setContentsMargins(0, 0, 0, 0)
         text_col.setSpacing(1)
 
         self._title = QLabel("Actualización disponible", self)
-        self._title.setStyleSheet(
-            "color: #FFFFFF; font-family: 'Segoe UI'; font-size: 13.5px; font-weight: 700;"
-        )
-
         self._subtitle = QLabel("BentoBar está lista", self)
         self._subtitle.setWordWrap(False)
-        self._subtitle.setStyleSheet(
-            "color: #8E8E9E; font-family: 'Segoe UI'; font-size: 11.5px; font-weight: 400;"
-        )
 
         text_col.addWidget(self._title)
         text_col.addWidget(self._subtitle)
-        row.addLayout(text_col, 1)
+        self._row.addLayout(text_col, 1)
 
         self._btns_wrap = QWidget(self)
-        btns = QHBoxLayout(self._btns_wrap)
-        btns.setContentsMargins(0, 0, 0, 0)
-        btns.setSpacing(8)
+        self._btns_lay = QHBoxLayout(self._btns_wrap)
+        self._btns_lay.setContentsMargins(0, 0, 0, 0)
+        self._btns_lay.setSpacing(8)
 
-        later_btn = QPushButton("Más tarde", self._btns_wrap)
-        later_btn.setFixedHeight(34)
-        later_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        later_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        later_btn.setStyleSheet(
-            """
-            QPushButton {
-                background-color: #23242A;
-                color: #FFFFFF;
-                border: none;
-                border-radius: 17px;
-                padding: 0 15px;
-                font-family: 'Segoe UI';
-                font-size: 12px;
-                font-weight: 600;
-            }
-            QPushButton:hover { background-color: #2F3139; }
-            """
-        )
-        later_btn.clicked.connect(self.later_clicked.emit)
+        self._later_btn = QPushButton("Más tarde", self._btns_wrap)
+        self._later_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._later_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._later_btn.clicked.connect(self.later_clicked.emit)
 
-        update_btn = QPushButton("Actualizar", self._btns_wrap)
-        update_btn.setFixedHeight(34)
-        update_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        update_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        update_btn.setStyleSheet(
-            """
-            QPushButton {
-                background-color: #103766;
-                color: #6BC6FF;
-                border: none;
-                border-radius: 17px;
-                padding: 0 16px;
-                font-family: 'Segoe UI';
-                font-size: 12px;
-                font-weight: 700;
-            }
-            QPushButton:hover { background-color: #184B8A; }
-            """
-        )
-        update_btn.clicked.connect(self.update_clicked.emit)
+        self._update_btn = QPushButton("Actualizar", self._btns_wrap)
+        self._update_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._update_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._update_btn.clicked.connect(self.update_clicked.emit)
 
-        btns.addWidget(later_btn)
-        btns.addWidget(update_btn)
-        row.addWidget(self._btns_wrap, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._btns_lay.addWidget(self._later_btn)
+        self._btns_lay.addWidget(self._update_btn)
+        self._row.addWidget(self._btns_wrap, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self._progress_bar = _NotchUpdateProgressBar(self)
         self._progress_bar.hide()
-        row.addWidget(self._progress_bar, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._row.addWidget(self._progress_bar, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self._close_btn = QPushButton("Cerrar", self)
-        self._close_btn.setFixedHeight(32)
         self._close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._close_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._close_btn.setStyleSheet(
-            """
-            QPushButton {
+        self._close_btn.clicked.connect(self.later_clicked.emit)
+        self._close_btn.hide()
+        self._row.addWidget(self._close_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.setScale(1.0)
+
+    def _apply_banner_styles(self) -> None:
+        s = self._scale
+        t_px = round(13.5 * s, 1)
+        sub_px = round(11.5 * s, 1)
+        btn_h = int(round(34 * s))
+        btn_r = btn_h // 2
+        btn_px = round(12.0 * s, 1)
+        close_h = int(round(32 * s))
+        close_r = close_h // 2
+
+        title_color = "#FF8A8A" if self._mode == "error" else "#FFFFFF"
+        sub_color = "#B4A2A2" if self._mode == "error" else "#8E8E9E"
+        self._title.setStyleSheet(
+            f"color: {title_color}; font-family: 'Segoe UI'; font-size: {t_px}px; font-weight: 700;"
+        )
+        self._subtitle.setStyleSheet(
+            f"color: {sub_color}; font-family: 'Segoe UI'; font-size: {sub_px}px; font-weight: 400;"
+        )
+        self._later_btn.setFixedHeight(btn_h)
+        self._later_btn.setStyleSheet(
+            f"""
+            QPushButton {{
                 background-color: #23242A;
                 color: #FFFFFF;
                 border: none;
-                border-radius: 16px;
-                padding: 0 14px;
+                border-radius: {btn_r}px;
+                padding: 0 {int(round(15 * s))}px;
                 font-family: 'Segoe UI';
-                font-size: 12px;
+                font-size: {btn_px}px;
                 font-weight: 600;
-            }
-            QPushButton:hover { background-color: #2F3139; }
+            }}
+            QPushButton:hover {{ background-color: #2F3139; }}
             """
         )
-        self._close_btn.clicked.connect(self.later_clicked.emit)
-        self._close_btn.hide()
-        row.addWidget(self._close_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._update_btn.setFixedHeight(btn_h)
+        self._update_btn.setStyleSheet(
+            f"""
+            QPushButton {{
+                background-color: #103766;
+                color: #6BC6FF;
+                border: none;
+                border-radius: {btn_r}px;
+                padding: 0 {int(round(16 * s))}px;
+                font-family: 'Segoe UI';
+                font-size: {btn_px}px;
+                font-weight: 700;
+            }}
+            QPushButton:hover {{ background-color: #184B8A; }}
+            """
+        )
+        self._close_btn.setFixedHeight(close_h)
+        self._close_btn.setStyleSheet(
+            f"""
+            QPushButton {{
+                background-color: #23242A;
+                color: #FFFFFF;
+                border: none;
+                border-radius: {close_r}px;
+                padding: 0 {int(round(14 * s))}px;
+                font-family: 'Segoe UI';
+                font-size: {btn_px}px;
+                font-weight: 600;
+            }}
+            QPushButton:hover {{ background-color: #2F3139; }}
+            """
+        )
+
+    def setScale(self, scale: float) -> None:
+        self._scale = max(0.8, float(scale))
+        s = self._scale
+        self._row.setContentsMargins(
+            int(round(4 * s)), int(round(8 * s)), int(round(4 * s)), int(round(4 * s))
+        )
+        self._row.setSpacing(int(round(12 * s)))
+        self._btns_lay.setSpacing(int(round(8 * s)))
+        bsz = int(round(36 * s))
+        self._badge.setFixedSize(bsz, bsz)
+        self._progress_bar.setScale(s)
+        self._apply_banner_styles()
 
     def _elide_subtitle(self, text: str, max_chars: int = 44) -> str:
         clean = " ".join((text or "").split())
@@ -1411,45 +1479,33 @@ class UpdateBannerWidget(QWidget):
         return clean
 
     def setVersion(self, version: str) -> None:
+        self._mode = "prompt"
         clean = (version or "").strip().lstrip("vV")
         self._title.setText("Actualización disponible")
-        self._title.setStyleSheet(
-            "color: #FFFFFF; font-family: 'Segoe UI'; font-size: 13.5px; font-weight: 700;"
-        )
-        self._subtitle.setStyleSheet(
-            "color: #8E8E9E; font-family: 'Segoe UI'; font-size: 11.5px; font-weight: 400;"
-        )
         if clean:
             self._subtitle.setText(f"BentoBar v{clean} está lista")
         else:
             self._subtitle.setText("Nueva versión lista")
+        self._apply_banner_styles()
         self._progress_bar.hide()
         self._close_btn.hide()
         self._btns_wrap.show()
 
     def setUpdating(self, status_text: str = "Obteniendo actualización...", percent: int = -1) -> None:
+        self._mode = "updating"
         self._title.setText("Actualizando BentoBar")
-        self._title.setStyleSheet(
-            "color: #FFFFFF; font-family: 'Segoe UI'; font-size: 13.5px; font-weight: 700;"
-        )
-        self._subtitle.setStyleSheet(
-            "color: #8E8E9E; font-family: 'Segoe UI'; font-size: 11.5px; font-weight: 400;"
-        )
         self._subtitle.setText(self._elide_subtitle(status_text or "Obteniendo actualización...", 38))
+        self._apply_banner_styles()
         self._btns_wrap.hide()
         self._close_btn.hide()
         self._progress_bar.show()
         self._progress_bar.setPercent(percent)
 
     def setError(self, message: str) -> None:
+        self._mode = "error"
         self._title.setText("Error al actualizar")
-        self._title.setStyleSheet(
-            "color: #FF8A8A; font-family: 'Segoe UI'; font-size: 13.5px; font-weight: 700;"
-        )
-        self._subtitle.setStyleSheet(
-            "color: #B4A2A2; font-family: 'Segoe UI'; font-size: 11.5px; font-weight: 400;"
-        )
         self._subtitle.setText(self._elide_subtitle(message or "No se pudo completar la actualización.", 46))
+        self._apply_banner_styles()
         self._btns_wrap.hide()
         self._progress_bar.hide()
         self._close_btn.show()
@@ -1469,14 +1525,20 @@ class PageDotDockWidget(QWidget):
         self._target_expand = 0.0
         self._hovered_slot = -1
         self._last_mono = time.monotonic()
+        self._scale = 1.0
 
-        self.setFixedHeight(30)
+        self.setFixedHeight(28)
         self.setMouseTracking(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
         self._anim_timer = QTimer(self)
         self._anim_timer.setInterval(16)
         self._anim_timer.timeout.connect(self._tick_anim)
+
+    def setScale(self, scale: float) -> None:
+        self._scale = max(0.8, float(scale))
+        self.setFixedHeight(int(round(28 * self._scale)))
+        self.update()
 
     def setCurrentPage(self, index: int) -> None:
         idx = max(0, min(self._num_pages - 1, int(index)))
@@ -1485,18 +1547,20 @@ class PageDotDockWidget(QWidget):
             self.update()
 
     def _capsule_rect(self) -> QRectF:
-        w = 88.0 + (232.0 - 88.0) * self._expand_t
-        h = 10.0 + (28.0 - 10.0) * self._expand_t
+        s = self._scale
+        w = (88.0 + (232.0 - 88.0) * self._expand_t) * s
+        h = (10.0 + (26.0 - 10.0) * self._expand_t) * s
         x = (float(self.width()) - w) / 2.0
         y = (float(self.height()) - h) / 2.0
         return QRectF(x, y, w, h)
 
     def _slot_centers(self, cap: QRectF) -> list[float]:
         # 5 page icon slots + thin divider + settings gear slot
-        left = cap.left() + 18.0
-        step = 32.0
+        s = self._scale
+        left = cap.left() + 18.0 * s
+        step = 32.0 * s
         centers = [left + i * step for i in range(self._num_pages)]
-        centers.append(left + self._num_pages * step + 14.0)
+        centers.append(left + self._num_pages * step + 14.0 * s)
         return centers
 
     def _tick_anim(self) -> None:
@@ -1531,7 +1595,7 @@ class PageDotDockWidget(QWidget):
             px = event.position().x()
             centers = self._slot_centers(self._capsule_rect())
             best = -1
-            best_d = 18.0
+            best_d = 18.0 * self._scale
             for idx, cx in enumerate(centers):
                 d = abs(px - cx)
                 if d < best_d:
@@ -1548,7 +1612,7 @@ class PageDotDockWidget(QWidget):
                 px = event.position().x()
                 centers = self._slot_centers(self._capsule_rect())
                 best = -1
-                best_d = 18.0
+                best_d = 18.0 * self._scale
                 for idx, cx in enumerate(centers):
                     d = abs(px - cx)
                     if d < best_d:
@@ -1622,6 +1686,7 @@ class PageDotDockWidget(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         t = self._expand_t
+        s = self._scale
         cap = self._capsule_rect()
         cy = float(self.height()) / 2.0
 
@@ -1634,15 +1699,16 @@ class PageDotDockWidget(QWidget):
         # Compact dots fade out as icons fade in
         if t < 0.7:
             dot_alpha_scale = max(0.0, 1.0 - t / 0.55)
-            widths = [16.0 if i == self._current_page else 4.5 for i in range(self._num_pages)]
-            gap = 6.0
+            dot_h = 4.5 * s
+            widths = [(16.0 if i == self._current_page else 4.5) * s for i in range(self._num_pages)]
+            gap = 6.0 * s
             total_w = sum(widths) + gap * (self._num_pages - 1)
             x = (float(self.width()) - total_w) / 2.0
             painter.setPen(Qt.PenStyle.NoPen)
             for i, dw in enumerate(widths):
                 alpha = int((245 if i == self._current_page else 85) * dot_alpha_scale)
                 painter.setBrush(QColor(255, 255, 255, alpha))
-                painter.drawRoundedRect(QRectF(x, cy - 2.25, dw, 4.5), 2.25, 2.25)
+                painter.drawRoundedRect(QRectF(x, cy - dot_h / 2.0, dw, dot_h), dot_h / 2.0, dot_h / 2.0)
                 x += dw + gap
 
         # Expanded icons + vertical divider + settings gear
@@ -1651,7 +1717,7 @@ class PageDotDockWidget(QWidget):
             centers = self._slot_centers(cap)
             div_x = (centers[self._num_pages - 1] + centers[self._num_pages]) / 2.0
             painter.setPen(QPen(QColor(255, 255, 255, int(42 * icon_alpha)), 1.0))
-            painter.drawLine(QPointF(div_x, cy - 7.0), QPointF(div_x, cy + 7.0))
+            painter.drawLine(QPointF(div_x, cy - 7.0 * s), QPointF(div_x, cy + 7.0 * s))
 
             for idx, cx in enumerate(centers):
                 is_cur = idx == self._current_page
@@ -1664,7 +1730,12 @@ class PageDotDockWidget(QWidget):
                     c = QColor(255, 255, 255, int(255 * icon_alpha))
                 else:
                     c = QColor(175, 178, 192, int(205 * icon_alpha))
+                painter.save()
+                painter.translate(cx, cy)
+                painter.scale(s, s)
+                painter.translate(-cx, -cy)
                 self._draw_dock_icon(painter, idx, cx, cy, c)
+                painter.restore()
 
 
 class BouncyCarouselWidget(QWidget):

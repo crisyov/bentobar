@@ -497,10 +497,28 @@ def test_apple_ui_and_no_focus_steal() -> None:
         assert bool(notch.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus)
         assert not notch._visualizer.isVisible(), "Visualizer must stay hidden when expanded"
         base_w = notch.EXPANDED_W
-        notch.set_notch_scale("large")
-        assert notch.EXPANDED_W >= base_w
+        base_cov = notch._cover.width()
+        base_play = notch._play_btn.width()
+        base_prev = notch._prev_btn.width()
+        base_vol = notch._vol_btn.width()
+        base_dock = notch._page_dock.height()
+        base_pb = notch._progress_bar.height()
+        notch.set_notch_scale("xlarge")
+        assert notch.EXPANDED_W > base_w
+        assert notch._cover.width() > base_cov
+        assert notch._play_btn.width() > base_play
+        assert notch._prev_btn.width() > base_prev
+        assert notch._vol_btn.width() > base_vol
+        assert notch._page_dock.height() > base_dock
+        assert notch._progress_bar.height() > base_pb
         notch.set_notch_scale("small")
         assert notch.EXPANDED_W == notch.BASE_EXPANDED_W
+        assert notch._cover.width() == base_cov
+        assert notch._play_btn.width() == base_play
+        assert notch._prev_btn.width() == base_prev
+        assert notch._vol_btn.width() == base_vol
+        assert notch._page_dock.height() == base_dock
+        assert notch._progress_bar.height() == base_pb
 
         assert notch._carousel.count() == 5
         assert notch._carousel.currentIndex() == 0
