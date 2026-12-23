@@ -14,8 +14,10 @@ __pycache__/
 build/
 dist/
 
-# Local user config & logs
+# Local user config, scratch previews & logs
 config.json
+scratch/
+*.local.toml
 *.log
 *.tmp
 *.bak
