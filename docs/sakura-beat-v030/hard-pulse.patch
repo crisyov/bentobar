@@ -1,0 +1,807 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 7f8cc81..5ab526c 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1,5 +1,10 @@
+ # Changelog — BentoBar
+ 
++## Sakura Beat v0.3 — Hard Pulse (laboratorio)
++- Vista simultánea A/B con Bass Pulse v0.2 y tres perfiles de impacto sobre el grave lineal.
++- Una entrada y un reloj por par. Medidas de pintura, flujo, umbral y pico en el diagnóstico.
++- BentoBar sigue en 2.0.0. Pendiente de revisión con música real.
++
+ ## Sakura Beat v0.2 — integración experimental (2026-12-24)
+ - BentoBar permanece en 2.0.0. SVG, colores y transiciones aprobadas conservados.
+ - Adaptador optativo a estados SMTC/ADB y a la FFT existente de la mezcla WASAPI.
+diff --git a/DESIGN_SYSTEM.md b/DESIGN_SYSTEM.md
+index abaeb22..5d1eef4 100644
+--- a/DESIGN_SYSTEM.md
++++ b/DESIGN_SYSTEM.md
+@@ -127,3 +127,11 @@ Regenerar iconos y variantes ejecutando:
+ - `src/utils/resources.py`: caché de iconos/pixmaps y atributos DWM nativos de Windows 11 (modo oscuro, esquinas redondeadas, Mica opcional).
+ - `src/ui/widgets.py`: `SakuraEmblemWidget` (flor de 5 pétalos con ecualizador de 3 barras), `SakuraPetalOverlay`, `RoundedCoverLabel` (placeholder Sakura), `NotchProgressBar`, `NusaIconButton`, `PageDotDockWidget`, `UpdateBannerWidget`.
+ - `src/ui/settings_window.py`: ventana de Configuración & Acerca de con 9 secciones funcionales y vista previa en vivo.
++
++## Sakura Beat v0.3 · laboratorio
++
++La comparación comparte las tres barras de v0.2. En B el contorno único se expande
++alrededor del centro sin deformar las muescas. Soft, Balanced y Hard permiten un
++máximo de 3, 6 y 9 %. El halo usa el rosa de la flor y se omite por debajo de
++24 unidades lógicas y en alto contraste. El fotograma fijo y el movimiento reducido
++suprimen los impactos. El selector de barra comienza en A.
+diff --git a/scripts/check_hard_pulse.py b/scripts/check_hard_pulse.py
+new file mode 100644
+index 0000000..ab869a4
+--- /dev/null
++++ b/scripts/check_hard_pulse.py
+@@ -0,0 +1,153 @@
++"""Reproducible Qt render and paint probe using only numeric spectrum metadata."""
++import json
++import math
++from pathlib import Path
++import time
++from PySide6.QtCore import Qt, QTimer, QRectF
++from PySide6.QtGui import QImage, QPainter, QColor
++from PySide6.QtWidgets import QApplication
++from src.theme import get_theme_manager
++from src.spectrum import make_sample
++from src.ui.widgets import SakuraEmblemWidget
++from src.ui.sakura_pulse import PulseTestPanel
++from tests.test_sakura_beat import FakeMedia
++
++out = Path("dist/HardPulse")
++out.mkdir(parents=True, exist_ok=True)
++app = QApplication([])
++media = FakeMedia()
++icon = SakuraEmblemWidget(size=32)
++panel = PulseTestPanel(icon, media)
++beat = panel.beat
++panel.show()
++panel.origin.setCurrentIndex(3)
++panel.variant.setCurrentIndex(1)
++panel.reduce.setChecked(False)
++panel.bass_enabled.setChecked(True)
++renderer = panel.hero._pulse
++colors = get_theme_manager().tokens
++
++
++def sample(now, bass):
++    values = (bass,)*6 + (.042,)*6 + (.022,)*4
++    media.latest = make_sample(now, 48000, 1024, values, values, .08, "numeric")
++    media.spectrum_updated.emit(list(values), .08)
++
++
++def compare():
++    instant = time.perf_counter()
++    beat.clock = lambda: instant
++    frames = []
++    for i in range(151):
++        instant += .04
++        sample(instant, .24 if i == 130 else .10)
++        if i in (129, 130, 134):
++            instant += .015
++            frames.append(panel.beat_frame(0))
++            instant -= .015
++    assert beat.hits == 1 and frames[0].impact.scale == frames[-1].impact.scale == 1.
++    assert math.isclose(frames[1].impact.scale, 1.09)
++    image = QImage(960, 612, QImage.Format.Format_ARGB32_Premultiplied)
++    image.fill(QColor(colors.background))
++    pen = QPainter(image)
++    pen.setRenderHint(QPainter.RenderHint.Antialiasing)
++
++    def label(x, y, w, text, size, color):
++        pen.setPen(QColor(color))
++        font = pen.font()
++        font.setPixelSize(size)
++        font.setBold(size >= 20)
++        pen.setFont(font)
++        pen.drawText(QRectF(x, y, w, 40), Qt.AlignmentFlag.AlignCenter, text)
++
++    label(0, 16, 960, "Sakura Beat    /    Grave sostenido + ataque", 26, colors.text_primary)
++    for row, title in enumerate(("A   v0.2", "B   Hard")):
++        y = 124 + 224*row
++        label(5, y+70, 150, title, 22, colors.text_primary)
++        for col, frame in enumerate(frames):
++            x = 170 + col*260
++            if not row:
++                label(x, 70, 240, ("Antes", "+15 ms", "+175 ms")[col], 18, colors.text_secondary)
++            pen.save()
++            pen.translate(x, y)
++            renderer.draw(pen, 240, 178, frame, bool(row))
++            pen.restore()
++            scale = frame.impact.scale if row else frame.scale
++            label(x, y+172, 240, f"×{scale:.3f}", 17, colors.text_secondary)
++    label(0, 559, 960, "Entrada numérica · 25 muestras/s · amplitud grave 0,10 → 0,24 → 0,10", 16, colors.text_secondary)
++    pen.end()
++    assert image.save(str(out/"AB.png"))
++    for size in (16, 20, 24, 32, 40):
++        for dpr in (1., 1.25, 1.5):
++            n = round(size*dpr)
++            img = QImage(2*n, n, image.format())
++            img.setDevicePixelRatio(dpr)
++            img.fill(Qt.GlobalColor.transparent)
++            painter = QPainter(img)
++            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
++            for hard in (False, True):
++                renderer.draw(painter, size, size, frames[1], hard)
++                painter.translate(size, 0)
++            painter.end()
++            assert not any(img.pixelColor(x, y).alpha() > 0 for x, y in
++                           [(0, 0), (n-1, 0), (n, n-1), (2*n-1, n-1)])
++            assert img.save(str(out/f"pair-{size}-{dpr}.png"))
++    beat.clock = time.perf_counter
++    beat.stop()
++    panel.apply()
++    panel.change_profile("Hard")
++
++
++compare()
++times, latency, ages, hits = [], [], [], []
++count = 0
++start = time.perf_counter()
++cpu = time.process_time()
++
++
++def produce():
++    global count
++    now = time.perf_counter()
++    bass = .004 if count < 20 else .10
++    if count >= 150 and count % 8 == 0:
++        bass = .24
++    sample(now, bass)
++    if beat.hard.onset == now:
++        hits.append((count, beat.hard.flux, beat.hard.threshold))
++    count += 1
++    if count < 250:
++        QTimer.singleShot(max(1, round(1000*(start+count*.04-now))), produce)
++    else:
++        QTimer.singleShot(40, finish)
++
++
++def painted():
++    now = time.perf_counter()
++    if now-start > .5:
++        times.append(now)
++        ages.append(1000*beat.sample_age)
++        if renderer.last_scale > 1 and beat.hard.onset and beat.hard.onset > start+6:
++            if not latency or latency[-1][0] != beat.hard.onset:
++                latency.append((beat.hard.onset, (now-beat.hard.onset)*1000))
++
++
++def p95(values):
++    return sorted(values)[math.ceil(.95*len(values))-1] if values else None
++
++
++def finish():
++    renderer.painted.disconnect(painted)
++    result = dict(seconds=time.perf_counter()-start, cpu_seconds=time.process_time()-cpu,
++                  frames=len(times), fps=(len(times)-1)/(times[-1]-times[0]),
++                  p95_ms=p95([(b-a)*1000 for a,b in zip(times,times[1:])]),
++                  sample_age_p95_ms=p95(ages), first_paint_p95_ms=p95([x[1] for x in latency]),
++                  peaks_seen=len(latency), peak=renderer.peak, hits=hits)
++    (out/"metrics.json").write_text(json.dumps(result, indent=2))
++    panel.grab().save(str(out/'laboratorio.png'))
++    panel.close()
++    app.quit()
++
++
++renderer.painted.connect(painted)
++produce()
++app.exec()
+diff --git a/src/hard_pulse.py b/src/hard_pulse.py
+new file mode 100644
+index 0000000..72c4684
+--- /dev/null
++++ b/src/hard_pulse.py
+@@ -0,0 +1,74 @@
++"""Experimental visual envelope. Input is linear bass amplitude, time in seconds."""
++from math import exp, isfinite, log1p, sin, pi
++from typing import NamedTuple
++
++class Profile(NamedTuple):
++    expansion: float
++    attack: float
++    release: float
++    glow: float
++
++PROFILES = {
++    "Soft": Profile(.03, .040, .190, 0.),
++    "Balanced": Profile(.06, .025, .150, .12),
++    "Hard": Profile(.09, .015, .115, .25),
++}
++
++class Impact(NamedTuple):
++    scale: float
++    glow: float
++    opening: float
++
++REST = Impact(1., 0., 0.)
++
++class HardPulse:
++    def __init__(self, profile="Hard"):
++        self.set_profile(profile)
++
++    def set_profile(self, name):
++        self.profile = PROFILES[name]
++        self.clear()
++
++    def clear(self):
++        self.last = self.onset = None
++        self.prev = self.mean_flux = self.strength = self.threshold = self.flux = 0.
++
++    def feed(self, bass, now):
++        """Call once per accepted sample. Returns True on an onset."""
++        if not isfinite(now) or not isfinite(bass) or bass < 0:
++            self.clear()
++            return False
++        if self.last is not None and now <= self.last:
++            return False
++        x = log1p(bass / .006)
++        if self.last is None or now - self.last > .20:
++            self.clear()
++            self.last, self.prev = now, x
++            return False
++        dt = now - self.last
++        self.flux = max(0., x - self.prev)
++        self.threshold = .09 + 1.7 * self.mean_flux
++        hit = (bass >= .008 and self.flux > self.threshold
++               and (self.onset is None or now - self.onset >= .135))
++        if hit:
++            self.onset = now
++            self.strength = min(1., .30 + (self.flux - self.threshold) / .48)
++        self.mean_flux += (1. - exp(-dt / .65)) * (min(1., self.flux) - self.mean_flux)
++        self.last, self.prev = now, x
++        return hit
++
++    def frame(self, now):
++        """Pure read. Both views must use the same monotonic clock."""
++        if self.onset is None or not isfinite(now) or now < self.onset:
++            return REST
++        p = self.profile
++        age = now - self.onset
++        u = (age - p.attack) / p.release
++        if u >= 1.:
++            return REST
++        if u < 0:
++            env = sin(pi * .5 * age / p.attack)
++        else:
++            env = (1 - u)**2 * (1 + .12 * sin(3*pi*u)**2)
++        amount = self.strength * max(0., min(1., env))
++        return Impact(1. + p.expansion * amount, p.glow * amount, amount)
+diff --git a/src/sakura_beat.py b/src/sakura_beat.py
+index 7dea86c..1ec9967 100644
+--- a/src/sakura_beat.py
++++ b/src/sakura_beat.py
+@@ -6,6 +6,7 @@ import time
+ 
+ from PySide6.QtCore import QObject, Signal, Slot
+ 
++from src.hard_pulse import HardPulse, Impact, REST
+ from src.models import MediaSourceType, PlaybackState, TrackInfo
+ from src.spectrum import SpectrumSample, finite_unit
+ 
+@@ -16,6 +17,7 @@ class BeatVisual:
+     decorative: float
+     scale: float
+     mode: str
++    impact: Impact = REST
+ 
+ 
+ class BassPulse:
+@@ -83,6 +85,8 @@ class SakuraBeatController(QObject):
+         self.release = (.150, .180, .120)
+         self.smoothing = 1.
+         self.bass = BassPulse()
++        self.hard = HardPulse()
++        self.hits = 0
+ 
+     @property
+     def stale_after(self):
+@@ -146,6 +150,7 @@ class SakuraBeatController(QObject):
+         self.received.clear()
+         self._targets = (0.,)*3
+         self.bass.clear()
++        self.hard.clear()
+         self.track = TrackInfo()
+         self.source = "none"
+         self.authority = False
+@@ -200,6 +205,7 @@ class SakuraBeatController(QObject):
+         self.accept_after = self.clock()
+         self._targets = (0.,)*3
+         self.silent = True
++        self.hard.clear()
+         self.bass.clear(keep_tail=True)
+ 
+     @Slot(object)
+@@ -230,6 +236,7 @@ class SakuraBeatController(QObject):
+             self.visual_state = state
+             if state != "music":
+                 self._targets = (0.,)*3
++                self.hard.clear()
+                 self.bass.clear(keep_tail=True)
+             else:
+                 self._invalidate()  # Residual pre-resume samples cannot animate a new playback.
+@@ -244,6 +251,8 @@ class SakuraBeatController(QObject):
+ 
+     def receive_sample(self, sample: SpectrumSample):
+         now = self.clock()
++        if now-sample.timestamp > self.stale_after:
++            self.hard.clear()
+         if (self.visual_state != "music" or not self.authority or self._route_lost or not self.fft_route_available
+                 or len(sample.amplitudes) != 16 or len(sample.edges) != 17
+                 or not math.isfinite(sample.timestamp) or sample.timestamp < self.accept_after
+@@ -258,6 +267,7 @@ class SakuraBeatController(QObject):
+             if sample.device != self.sample.device:
+                 self._targets = (0.,)*3
+                 self.bass.clear()
++                self.hard.clear()
+         self.sample = sample
+         self.received.append(sample.timestamp)
+         rms = finite_unit(sample.rms)
+@@ -265,6 +275,10 @@ class SakuraBeatController(QObject):
+             self.silent = rms < self.SILENCE_EXIT
+         else:
+             self.silent = rms <= self.SILENCE_ENTER
++        if self.silent or not self.bass.enabled:
++            self.hard.clear()
++        elif self.hard.feed(sample.three[0], sample.timestamp):
++            self.hits += 1
+         self._targets = tuple(finite_unit(x/self.REFERENCE_AMPLITUDE) for x in sample.three) if not self.silent else (0.,)*3
+         self.bass.feed(self._targets[0]**2, sample.timestamp)
+         return True
+@@ -277,6 +291,8 @@ class SakuraBeatController(QObject):
+         active = self.visual_state == "music" and self.authority and not self._route_lost
+         # Split exactly at expiry: results do not depend on render frame spacing.
+         fresh_dt = max(0., min(now, deadline)-self._time) if active else 0.
++        if now > deadline:
++            self.hard.clear()
+         stale_dt = dt-fresh_dt
+         values = list(self.levels)
+         for i in range(3):
+@@ -291,7 +307,8 @@ class SakuraBeatController(QObject):
+         self._time = now
+ 
+     def visual(self):
+-        self._advance(self.clock())
++        now = self.clock()
++        self._advance(now)
+         if self.visual_state != "music":
+             mode = self.visual_state
+         elif not self.fresh:
+@@ -303,4 +320,5 @@ class SakuraBeatController(QObject):
+         if self.visual_state == "music" and self.fresh and self.decorative_weight > .001:
+             mode += " · mezcla transitoria simulada"
+         # Silence/staleness stop new onsets; an existing pulse still releases smoothly.
+-        return BeatVisual(self.levels, self.decorative_weight, self.bass.scale(self.clock()), mode)
++        return BeatVisual(self.levels, self.decorative_weight, self.bass.scale(now), mode,
++                          self.hard.frame(now) if self.bass.enabled and self.fresh else REST)
+diff --git a/src/ui/sakura_pulse.py b/src/ui/sakura_pulse.py
+index 44099b9..dc05b23 100644
+--- a/src/ui/sakura_pulse.py
++++ b/src/ui/sakura_pulse.py
+@@ -1,4 +1,4 @@
+-"""Sakura Pulse native rendering and opt-in Sakura Beat v0.2 diagnostics."""
++"""Sakura Pulse native rendering and opt-in Sakura Beat v0.3 diagnostics."""
+ from __future__ import annotations
+ 
+ import math
+@@ -6,9 +6,11 @@ import re
+ import time
+ from collections import deque
+ from dataclasses import dataclass
++from functools import lru_cache
++from src.hard_pulse import Impact, REST
+ 
+ from PySide6.QtCore import QObject, QTimer, Qt, QRectF, QEasingCurve, QPointF, Signal, QEvent
+-from PySide6.QtGui import QColor, QPainterPath
++from PySide6.QtGui import QColor, QPainterPath, QPainter, QImage, QPen
+ from PySide6.QtWidgets import (
+     QCheckBox, QComboBox, QDialog, QHBoxLayout, QLabel, QVBoxLayout,
+     QWidget, QTabWidget, QDoubleSpinBox, QGridLayout,
+@@ -59,6 +61,8 @@ class VisualFrame:
+     # Always three bars, including the invisible central bar in pause.
+     bars: tuple[tuple[float, float, float, float, float], ...]
+ 
++    impact: Impact = REST
++
+     def values(self):
+         return (self.scale, self.lavender, *(v for bar in self.bars for v in bar))
+ 
+@@ -122,7 +126,9 @@ class PulseAnimation:
+         )
+         if self.music_provider is not None or self.source.scale > 1.018:
+             scale = self.source.scale+(target.scale-self.source.scale)*amount
+-            result = VisualFrame(min(1.08, max(.982, scale)), result.lavender, result.bars)
++            result = VisualFrame(min(1.08, max(.982, scale)), result.lavender, result.bars,
++                                 Impact(1+(target.impact.scale-1)*amount,
++                                        target.impact.glow*amount, target.impact.opening*amount))
+         return result
+ 
+     def transition_to(self, state, now):
+@@ -143,7 +149,35 @@ class PulseAnimation:
+         self.velocity = (0.,)*17 if state == "pause" else velocity
+ 
+ 
++@lru_cache(maxsize=8)
++def pink_halo(color):
++    image = QImage(512, 512, QImage.Format.Format_ARGB32_Premultiplied)
++    image.fill(Qt.GlobalColor.transparent)
++    painter = QPainter(image)
++    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
++    painter.scale(512/1254, 512/1254)
++    for width in range(80, 0, -8):
++        pen = QPen(QColor(color), width)
++        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
++        painter.setOpacity(.17)
++        painter.setPen(pen)
++        painter.drawPath(FLOWER_PATH)
++    painter.end()
++    return image
++
++
+ class PulseRenderer(QObject):
++    comparison = False
++    use_hard = False
++    peak = 1.
++    last_scale = 1.
++
++    @property
++    def p95_ms(self):
++        times = list(self._paint_times)
++        intervals = sorted((b-a)*1000 for a, b in zip(times, times[1:]))
++        return intervals[math.ceil(.95*len(intervals))-1] if intervals else 0.
++
+     painted = Signal()
+ 
+     def __init__(self, widget, clock=time.perf_counter):
+@@ -262,6 +296,23 @@ class PulseRenderer(QObject):
+     def paint(self, painter, width, height):
+         frame = self.current_frame()
+         self._last_idle_scale = frame.scale if self.state == "idle" else None
++        # One paint, one transition clock and one spectrum snapshot for the pair.
++        if self.comparison:
++            self.draw(painter, width/2, height, frame, False)
++            painter.save()
++            painter.translate(width/2, 0)
++            self.draw(painter, width/2, height, frame, True)
++            painter.restore()
++        else:
++            self.draw(painter, width, height, frame, self.use_hard)
++        now = self.clock()
++        self._paint_times.append(now)
++        while len(self._paint_times) > 2 and self._paint_times[0] < now-1.:
++            self._paint_times.popleft()
++        self.paint_count += 1
++        self.painted.emit()
++
++    def draw(self, painter, width, height, frame, hard):
+         tokens = get_theme_manager().tokens
+         pink, lavender = QColor(tokens.pulse_flower), QColor(tokens.pulse_pause)
+         flower = QColor.fromRgbF(*(
+@@ -272,12 +323,29 @@ class PulseRenderer(QObject):
+             flower, ink = QColor(tokens.accent), tokens.text_on_accent
+         painter.save()
+         painter.translate(width/2, height/2)
+-        factor = min(width, height)/1254 * frame.scale
++        # Preserve idle breathing and manual states. B replaces A during live music.
++        live = hard and self.animation.music_provider is not None
++        factor = min(width, height)/1254 * (1. if live and (self.state != "idle" or self.animation.is_transitioning(self.elapsed)) else frame.scale)
++        impact = frame.impact if live and not (self.frozen or self.reduced) else REST
+         painter.scale(factor, factor)
+         painter.translate(-627, -627)
+         painter.setPen(Qt.PenStyle.NoPen)
++        painter.save()
++        painter.translate(627, 627)
++        scale = min(impact.scale, 627/534)
++        self.last_scale = scale
++        self.peak = max(self.peak, scale)
++        painter.scale(scale, scale)
++        painter.translate(-627, -627)
++        if impact.glow and min(width, height) >= 24 and not tokens.is_high_contrast:
++            painter.save()
++            painter.setOpacity(painter.opacity()*impact.glow)
++            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
++            painter.drawImage(QRectF(0, 0, 1254, 1254), pink_halo(flower.name()))
++            painter.restore()
+         painter.setBrush(flower)
+         painter.drawPath(FLOWER_PATH)
++        painter.restore()
+         painter.setBrush(QColor(ink))
+         opacity = painter.opacity()
+         for x, y, w, h, alpha in frame.bars:
+@@ -285,12 +353,6 @@ class PulseRenderer(QObject):
+                 painter.setOpacity(opacity*alpha)
+                 painter.drawRoundedRect(QRectF(x, y, w, h), 56, 56)
+         painter.restore()
+-        now = self.clock()
+-        self._paint_times.append(now)
+-        while len(self._paint_times) > 2 and self._paint_times[0] < now-1.:
+-            self._paint_times.popleft()
+-        self.paint_count += 1
+-        self.painted.emit()
+ 
+ 
+ def beat_music_frame(visual, seconds):
+@@ -300,7 +362,7 @@ def beat_music_frame(visual, seconds):
+         height = 113.+visual.levels[i]*((350., 518., 408.)[i]-113.)
+         height += (decoration.bars[i][3]-height)*visual.decorative
+         bars.append((x, 837.-height, w, height, alpha))
+-    return VisualFrame(visual.scale, 0., tuple(bars))
++    return VisualFrame(visual.scale, 0., tuple(bars), visual.impact)
+ 
+ 
+ class SpectrumMeter(QWidget):
+@@ -339,17 +401,29 @@ class PulseTestPanel(QDialog):
+         self.media, self.phone = media, phone
+         self.beat = SakuraBeatController(self)
+         self._applying = False
+-        self.setWindowTitle("Sakura Beat v0.2 · Diagnóstico experimental")
++        self.setWindowTitle("Sakura Beat v0.3 · Hard Pulse · Diagnóstico experimental")
+         self.setMinimumWidth(880)
+         outer = QHBoxLayout(self)
+         left = QWidget(self)
+         outer.addWidget(left, 3)
+         layout = QVBoxLayout(left)
+-        layout.addWidget(QLabel("Sakura Beat v0.2 · BentoBar 2.0.0"))
++        layout.addWidget(QLabel("Sakura Beat v0.3 · Hard Pulse · BentoBar 2.0.0"))
+         self.origin = QComboBox()
+         self.origin.addItems(["Manual", "Música simulada", "Multimedia real", "Espectro real (sin decoración)"])
+         layout.addWidget(self.origin)
+-        self.hero = SakuraEmblemWidget(size=198)
++        row = QHBoxLayout()
++        self.variant, self.profile = QComboBox(), QComboBox()
++        self.variant.addItems(["A · v0.2", "B · v0.3"])
++        self.profile.addItems(["Hard", "Balanced", "Soft"])
++        for item in (QLabel("Barra"), self.variant, QLabel("Perfil B"), self.profile):
++            row.addWidget(item)
++        layout.addLayout(row)
++        labels = QHBoxLayout()
++        for title in ("A · Bass Pulse", "B · Hard Pulse"):
++            labels.addWidget(QLabel(title), 1, Qt.AlignmentFlag.AlignCenter)
++        layout.addLayout(labels)
++        self.hero = SakuraEmblemWidget(size=170)
++        self.hero.setFixedSize(360, 170)
+         layout.addWidget(self.hero, alignment=Qt.AlignmentFlag.AlignCenter)
+         self.state = QComboBox()
+         for label, value in (("Reposo", "idle"), ("Música simulada", "music"), ("Pausa", "pause")):
+@@ -394,8 +468,11 @@ class PulseTestPanel(QDialog):
+         for control in (self.enabled, self.freeze, self.reduce, self.slow):
+             control.toggled.connect(self.apply)
+         self.auto.toggled.connect(self.sync_auto)
++        self.variant.currentIndexChanged.connect(self.apply)
++        self.profile.currentTextChanged.connect(self.change_profile)
+         self.state.currentIndexChanged.connect(self.apply)
+         self.size.currentIndexChanged.connect(self.apply)
++        self.origin.currentIndexChanged.connect(self.beat.hard.clear)
+         self.origin.currentIndexChanged.connect(self.apply)
+         self.beat.state_changed.connect(self.apply)
+         get_theme_manager().theme_changed.connect(self.refresh_theme)
+@@ -439,8 +516,8 @@ class PulseTestPanel(QDialog):
+         self.intensity = self._spin(1., 1.08, 1.04, .005, 3)
+         self.sensitivity = self._spin(.25, 3., 1., .1, 2)
+         self.smoothing = self._spin(.25, 4., 1., .25, 2)
+-        for row, (name, control) in enumerate((("Escala máxima del pulso", self.intensity),
+-                                              ("Sensibilidad de graves", self.sensitivity),
++        for row, (name, control) in enumerate((("A · Escala máxima", self.intensity),
++                                              ("A · Sensibilidad", self.sensitivity),
+                                               ("Factor de suavizado", self.smoothing))):
+             grid.addWidget(QLabel(name), row, 0)
+             grid.addWidget(control, row, 1, 1, 2)
+@@ -456,7 +533,7 @@ class PulseTestPanel(QDialog):
+             grid.addWidget(a, row, 1)
+             grid.addWidget(r, row, 2)
+         controls.addLayout(grid)
+-        controls.addWidget(QLabel("Bass Pulse: attack 35 ms, release 160 ms.\n"
++        controls.addWidget(QLabel("A · Bass Pulse: attack 35 ms, release 160 ms.\n"
+                                  "Sincronización por energía; no calcula BPM.\n"
+                                  "Cámara lenta: transiciones y simulación.\nLa FFT conserva su tiempo real."))
+         controls.addStretch()
+@@ -487,6 +564,12 @@ class PulseTestPanel(QDialog):
+         for widget in self.previews:
+             widget.update()
+ 
++    def change_profile(self, name):
++        self.beat.hard.set_profile(name)
++        self.beat.hits = 0
++        self.hero._pulse.peak = 1.
++        self.apply()
++
+     def apply(self, *_):
+         if self._applying:
+             return
+@@ -504,6 +587,7 @@ class PulseTestPanel(QDialog):
+             self.beat.bass.enabled = self.bass_enabled.isChecked() and not self.reduce.isChecked() and not self.freeze.isChecked() and real
+             if not self.beat.bass.enabled:
+                 self.beat.bass.clear()
++                self.beat.hard.clear()
+             self.beat.bass.maximum = self.intensity.value()
+             self.beat.bass.sensitivity = self.sensitivity.value()
+             state = self.beat.visual_state if real else ("music" if self.origin.currentIndex() == 1 else self.state.currentData())
+@@ -514,6 +598,8 @@ class PulseTestPanel(QDialog):
+             for widget in (self.emblem, *self.previews):
+                 if widget._pulse is None:
+                     widget.setPulsePreview(False)
++                widget._pulse.comparison = widget is self.hero
++                widget._pulse.use_hard = widget is not self.hero and self.variant.currentIndex() == 1
+                 widget._pulse.set_music_provider(self.beat_frame if real else None)
+                 widget.setPulsePreview(widget is not self.emblem or (self.enabled.isChecked() and self.isVisible()), *args)
+             if real and self.isVisible() and not self.isMinimized():
+@@ -554,7 +640,9 @@ class PulseTestPanel(QDialog):
+             f"Timer: {'activo' if renderer.timer.isActive() else 'detenido'} · {renderer.timer.interval()} ms\n"
+             f"Pinturas/s: {renderer.measured_fps or 0:.1f}\n"
+             f"FFT: {sample.fft_size if sample else 0} · Fs {sample.sample_rate if sample else 0} Hz\n"
+-            f"Bass Pulse: {beat.bass.enabled} · escala {visual.scale:.4f}"
++            f"Bass Pulse: {beat.bass.enabled} · A ×{visual.scale:.4f}\n"
++            f"B · flujo {beat.hard.flux:.3f} / umbral {beat.hard.threshold:.3f}\n"
++            f"{beat.hits} golpes · pico ×{renderer.peak:.4f} · p95 {renderer.p95_ms:.1f} ms"
+         )
+         self.fft_meter.setLevels(sample.display_bands if sample else (0.,)*16)
+         self.three_meter.setLevels(visual.levels)
+@@ -607,4 +695,7 @@ class PulseTestPanel(QDialog):
+         self.auto_timer.stop()
+         self.diagnostic_timer.stop()
+         self.beat.stop()
++        self.variant.blockSignals(True)
++        self.variant.setCurrentIndex(0)
++        self.variant.blockSignals(False)
+         super().hideEvent(event)
+diff --git a/tests/test_hard_integration.py b/tests/test_hard_integration.py
+new file mode 100644
+index 0000000..9c2082c
+--- /dev/null
++++ b/tests/test_hard_integration.py
+@@ -0,0 +1,96 @@
++from dataclasses import replace
++from unittest import TestCase
++from unittest.mock import patch
++from PySide6.QtWidgets import QApplication
++from tests.test_sakura_beat import FakeMedia, FakePhone, track
++from src.models import MediaSourceType, PlaybackState
++from src.spectrum import make_sample
++from src.hard_pulse import REST
++from src.ui.sakura_pulse import PulseTestPanel
++from src.ui.widgets import SakuraEmblemWidget
++
++
++class Integration(TestCase):
++    @classmethod
++    def setUpClass(cls):
++        cls.app = QApplication.instance() or QApplication([])
++
++    def setUp(self):
++        self.now = 10.
++        self.media, self.phone = FakeMedia(), FakePhone()
++        self.icon = SakuraEmblemWidget(size=24)
++        self.panel = p = PulseTestPanel(self.icon, self.media, self.phone)
++        self.addCleanup(p.close)
++        self.beat = p.beat
++        p.beat.clock = lambda: self.now
++        p.beat._time = self.now
++        p.show()
++        p.origin.setCurrentIndex(3)
++        p.reduce.setChecked(False)
++        p.bass_enabled.setChecked(True)
++
++    def feed(self, bass, rms=.06, device="pc"):
++        self.now += .04
++        values = (bass,)*16
++        self.media.latest = make_sample(self.now, 48000, 1024, values, values, rms, device)
++        self.media.spectrum_updated.emit(list(values), rms)
++
++    def hit(self):
++        self.feed(.10)
++        self.feed(.28)
++        self.now += .015
++        self.assertAlmostEqual(self.beat.visual().impact.scale, 1.09)
++
++    def test_shared_input(self):
++        p = self.panel
++        self.assertEqual(p.variant.currentIndex(), 0)
++        with patch.object(self.beat.hard, "feed", wraps=self.beat.hard.feed) as feed:
++            self.hit()
++            self.assertFalse(self.beat.receive_sample(self.media.latest))
++            for i in range(10):
++                a = p.beat_frame(0.)
++                p.variant.setCurrentIndex(i % 2)
++                b = p.beat_frame(0.)
++                self.assertEqual(a.bars, b.bars)
++                self.assertEqual(a.impact, b.impact)
++            self.assertEqual(feed.call_count, 2)
++        self.assertEqual(self.beat.hits, 1)
++        p.profile.setCurrentIndex(1)
++        self.assertEqual(self.beat.visual().impact, REST)
++
++    def test_pause_disconnect_reconnect(self):
++        self.media.track = track(MediaSourceType.ADB)
++        self.media.track_changed.emit(self.media.track)
++        self.hit()
++        self.phone.status_changed.emit("usb", "disconnected", "")
++        self.assertIsNone(self.beat.hard.last)
++        self.phone.status_changed.emit("usb", "connected", "")
++        self.hit()
++        self.media.track = replace(self.media.track, playback_state=PlaybackState.PAUSED)
++        self.media.track_changed.emit(self.media.track)
++        self.assertEqual(self.beat.visual().impact, REST)
++        self.assertEqual(self.beat.visual_state, "pause")
++
++    def test_no_fft_and_reset(self):
++        self.assertEqual(self.beat.visual().impact, REST)
++        self.hit()
++        self.now += 1
++        self.assertEqual(self.beat.visual().impact, REST)
++        self.assertIsNone(self.beat.hard.last)
++        self.hit()
++        self.feed(.3, device="other")
++        self.assertEqual(self.beat.visual().impact, REST)
++        self.feed(.0, rms=0.)
++        self.assertIsNone(self.beat.hard.last)
++
++    def test_accessibility_and_close(self):
++        for box in (self.panel.reduce, self.panel.freeze):
++            self.hit()
++            box.setChecked(True)
++            self.assertEqual(self.beat.visual().impact, REST)
++            box.setChecked(False)
++        self.hit()
++        self.panel.close()
++        self.assertFalse(self.icon._pulse.enabled)
++        self.assertIsNone(self.icon._pulse.animation.music_provider)
++        self.assertIsNone(self.beat.hard.last)
+diff --git a/tests/test_hard_pulse.py b/tests/test_hard_pulse.py
+new file mode 100644
+index 0000000..6ef76f6
+--- /dev/null
++++ b/tests/test_hard_pulse.py
+@@ -0,0 +1,52 @@
++import unittest
++from src.hard_pulse import HardPulse, PROFILES, REST
++
++class PulseTests(unittest.TestCase):
++    def test_above_display_ceiling(self):
++        p = HardPulse()
++        values = [.10] * 100
++        for i in (8, 16, 24, 32, 40):
++            values[i] = .21
++        self.assertEqual({min(1., v/.08) for v in values}, {1.})
++        self.assertEqual([i for i,v in enumerate(values) if p.feed(v,i*.04)], [8,16,24,32,40])
++
++    def test_sustained_and_noise(self):
++        for base in (0., .18):
++            p = HardPulse()
++            self.assertFalse(any(p.feed(base+.001*(i%2),i*.04) for i in range(180)))
++
++    def test_limits(self):
++        for name, profile in PROFILES.items():
++            p = HardPulse(name)
++            p.feed(.01,0)
++            self.assertTrue(p.feed(.2,.04))
++            self.assertAlmostEqual(p.frame(.04+profile.attack).scale,1+profile.expansion)
++            for i in range(300):
++                a=p.frame(.04+.001*i)
++                self.assertTrue(1<=a.scale<=1+profile.expansion and 0<=a.glow<=profile.glow)
++            self.assertEqual(p.frame(.4),REST)
++
++    def test_double_and_gap(self):
++        p=HardPulse()
++        for i,v in enumerate([.01,.2,.01,.2]):
++            self.assertEqual(p.feed(v,i*.04),i==1)
++        self.assertFalse(p.feed(.4,.12))
++        self.assertFalse(p.feed(.4,.5))
++        self.assertEqual(p.frame(.51),REST)
++
++    def test_clear(self):
++        p=HardPulse()
++        p.feed(0.,0.)
++        p.feed(.2,.04)
++        self.assertGreater(p.frame(.056).scale,1.)
++        p.clear()
++        self.assertEqual(p.frame(.056),REST)
++
++    def test_invalid(self):
++        p=HardPulse()
++        for v in (float('nan'),float('inf'),-1.):
++            self.assertFalse(p.feed(v,0))
++            self.assertEqual(p.frame(.02),REST)
++
++if __name__=='__main__':
++    unittest.main()

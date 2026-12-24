@@ -1,0 +1,111 @@
+base
+test_adaptive_timer_preserves_phase (test_sakura_beat.BeatTests.test_adaptive_timer_preserves_phase) ... ok
+test_adb_without_audio_transport_does_not_use_pc_spectrum (test_sakura_beat.BeatTests.test_adb_without_audio_transport_does_not_use_pc_spectrum) ... ok
+test_bass_tail_is_continuous_across_track_and_pause (test_sakura_beat.BeatTests.test_bass_tail_is_continuous_across_track_and_pause) ... ok
+test_capture_capability_does_not_require_shazam (test_sakura_beat.BeatTests.test_capture_capability_does_not_require_shazam) ... ok
+test_connections_disconnect_and_panel_reopen (test_sakura_beat.BeatTests.test_connections_disconnect_and_panel_reopen) ... ok
+test_disconnected_phone_stops_visual_updates (test_sakura_beat.BeatTests.test_disconnected_phone_stops_visual_updates) ... ok
+test_empty_zero_and_corrupt_spectra (test_sakura_beat.BeatTests.test_empty_zero_and_corrupt_spectra) ... ok
+test_frequency_mapping_and_invalid_values (test_sakura_beat.BeatTests.test_frequency_mapping_and_invalid_values) ... ok
+test_geometry_and_max_bass_scale (test_sakura_beat.BeatTests.test_geometry_and_max_bass_scale) ... ok
+test_legacy_levels_do_not_bypass_adaptive_painting (test_sakura_beat.BeatTests.test_legacy_levels_do_not_bypass_adaptive_painting) ... ok
+test_numeric_metadata_is_opt_in_and_reference_counted (test_sakura_beat.BeatTests.test_numeric_metadata_is_opt_in_and_reference_counted) ... ok
+test_pause_stop_source_change_and_residual (test_sakura_beat.BeatTests.test_pause_stop_source_change_and_residual) ... ok
+test_producer_keeps_one_fft_and_linear_reference (test_sakura_beat.BeatTests.test_producer_keeps_one_fft_and_linear_reference) ... ok
+test_rms_and_bt_placeholder_cannot_start_playback (test_sakura_beat.BeatTests.test_rms_and_bt_placeholder_cannot_start_playback) ... ok
+test_silence_hysteresis_does_not_pause (test_sakura_beat.BeatTests.test_silence_hysteresis_does_not_pause) ... ok
+test_stale_data_fallback_and_recovery (test_sakura_beat.BeatTests.test_stale_data_fallback_and_recovery) ... ok
+test_time_independent_smoothing_and_bass (test_sakura_beat.BeatTests.test_time_independent_smoothing_and_bass) ... ok
+test_worker_signal_is_consumed_on_ui_thread (test_sakura_beat.BeatTests.test_worker_signal_is_consumed_on_ui_thread) ... ok
+test_clock_speed_visibility_and_static_modes (test_sakura_pulse.PulseTests.test_clock_speed_visibility_and_static_modes) ... ok
+test_panel_controls_do_not_restart_and_auto_stops_hidden (test_sakura_pulse.PulseTests.test_panel_controls_do_not_restart_and_auto_stops_hidden) ... ok
+test_rapid_interruptions_are_continuous_and_bounded (test_sakura_pulse.PulseTests.test_rapid_interruptions_are_continuous_and_bounded) ... ok
+test_reference_geometry_and_math (test_sakura_pulse.PulseTests.test_reference_geometry_and_math) ... ok
+test_svg_raster_comparison (test_sakura_pulse.PulseTests.test_svg_raster_comparison) ... ok
+test_timing_easing_and_monotonic_pause (test_sakura_pulse.PulseTests.test_timing_easing_and_monotonic_pause) ... ok
+test_twenty_cycles_lifecycle_and_restore (test_sakura_pulse.PulseTests.test_twenty_cycles_lifecycle_and_restore) ... ok
+
+----------------------------------------------------------------------
+Ran 25 tests in 1.752s
+
+OK
+
+kit
+test_above_display_ceiling (test_hard_pulse.PulseTests.test_above_display_ceiling) ... ok
+test_clear (test_hard_pulse.PulseTests.test_clear) ... ok
+test_double_and_gap (test_hard_pulse.PulseTests.test_double_and_gap) ... ok
+test_invalid (test_hard_pulse.PulseTests.test_invalid) ... ok
+test_limits (test_hard_pulse.PulseTests.test_limits) ... ok
+test_sustained_and_noise (test_hard_pulse.PulseTests.test_sustained_and_noise) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.002s
+
+OK
+
+tests
+test_accessibility_and_close (test_hard_integration.Integration.test_accessibility_and_close) ... ok
+test_no_fft_and_reset (test_hard_integration.Integration.test_no_fft_and_reset) ... ok
+test_pause_disconnect_reconnect (test_hard_integration.Integration.test_pause_disconnect_reconnect) ... ok
+test_shared_input (test_hard_integration.Integration.test_shared_input) ... ok
+test_above_display_ceiling (test_hard_pulse.PulseTests.test_above_display_ceiling) ... ok
+test_clear (test_hard_pulse.PulseTests.test_clear) ... ok
+test_double_and_gap (test_hard_pulse.PulseTests.test_double_and_gap) ... ok
+test_invalid (test_hard_pulse.PulseTests.test_invalid) ... ok
+test_limits (test_hard_pulse.PulseTests.test_limits) ... ok
+test_sustained_and_noise (test_hard_pulse.PulseTests.test_sustained_and_noise) ... ok
+test_race_exit_and_crash (test_instance.InstanceTests.test_race_exit_and_crash) ... ok
+test_adaptive_timer_preserves_phase (test_sakura_beat.BeatTests.test_adaptive_timer_preserves_phase) ... ok
+test_adb_without_audio_transport_does_not_use_pc_spectrum (test_sakura_beat.BeatTests.test_adb_without_audio_transport_does_not_use_pc_spectrum) ... ok
+test_bass_tail_is_continuous_across_track_and_pause (test_sakura_beat.BeatTests.test_bass_tail_is_continuous_across_track_and_pause) ... ok
+test_capture_capability_does_not_require_shazam (test_sakura_beat.BeatTests.test_capture_capability_does_not_require_shazam) ... ok
+test_connections_disconnect_and_panel_reopen (test_sakura_beat.BeatTests.test_connections_disconnect_and_panel_reopen) ... ok
+test_disconnected_phone_stops_visual_updates (test_sakura_beat.BeatTests.test_disconnected_phone_stops_visual_updates) ... ok
+test_empty_zero_and_corrupt_spectra (test_sakura_beat.BeatTests.test_empty_zero_and_corrupt_spectra) ... ok
+test_frequency_mapping_and_invalid_values (test_sakura_beat.BeatTests.test_frequency_mapping_and_invalid_values) ... ok
+test_geometry_and_max_bass_scale (test_sakura_beat.BeatTests.test_geometry_and_max_bass_scale) ... ok
+test_legacy_levels_do_not_bypass_adaptive_painting (test_sakura_beat.BeatTests.test_legacy_levels_do_not_bypass_adaptive_painting) ... ok
+test_numeric_metadata_is_opt_in_and_reference_counted (test_sakura_beat.BeatTests.test_numeric_metadata_is_opt_in_and_reference_counted) ... ok
+test_pause_stop_source_change_and_residual (test_sakura_beat.BeatTests.test_pause_stop_source_change_and_residual) ... ok
+test_producer_keeps_one_fft_and_linear_reference (test_sakura_beat.BeatTests.test_producer_keeps_one_fft_and_linear_reference) ... ok
+test_rms_and_bt_placeholder_cannot_start_playback (test_sakura_beat.BeatTests.test_rms_and_bt_placeholder_cannot_start_playback) ... ok
+test_silence_hysteresis_does_not_pause (test_sakura_beat.BeatTests.test_silence_hysteresis_does_not_pause) ... ok
+test_stale_data_fallback_and_recovery (test_sakura_beat.BeatTests.test_stale_data_fallback_and_recovery) ... ok
+test_time_independent_smoothing_and_bass (test_sakura_beat.BeatTests.test_time_independent_smoothing_and_bass) ... ok
+test_worker_signal_is_consumed_on_ui_thread (test_sakura_beat.BeatTests.test_worker_signal_is_consumed_on_ui_thread) ... ok
+test_clock_speed_visibility_and_static_modes (test_sakura_pulse.PulseTests.test_clock_speed_visibility_and_static_modes) ... ok
+test_panel_controls_do_not_restart_and_auto_stops_hidden (test_sakura_pulse.PulseTests.test_panel_controls_do_not_restart_and_auto_stops_hidden) ... ok
+test_rapid_interruptions_are_continuous_and_bounded (test_sakura_pulse.PulseTests.test_rapid_interruptions_are_continuous_and_bounded) ... ok
+test_reference_geometry_and_math (test_sakura_pulse.PulseTests.test_reference_geometry_and_math) ... ok
+test_svg_raster_comparison (test_sakura_pulse.PulseTests.test_svg_raster_comparison) ... ok
+test_timing_easing_and_monotonic_pause (test_sakura_pulse.PulseTests.test_timing_easing_and_monotonic_pause) ... ok
+test_twenty_cycles_lifecycle_and_restore (test_sakura_pulse.PulseTests.test_twenty_cycles_lifecycle_and_restore) ... ok
+
+----------------------------------------------------------------------
+Ran 36 tests in 3.197s
+
+OK
+
+local
+test_lrc_parser_and_offset PASS
+test_adb_parser PASS
+test_wasapi_loopback_and_wav PASS
+test_smtc_query PASS
+test_windows_notifications_parser PASS
+test_romanizer PASS
+test_updater_version_parsing PASS
+test_phone_audio_bridge_components PASS
+test_visualizer_and_spectrum PASS
+test_volume_mixer PASS
+test_apple_ui_and_no_focus_steal PASS
+test_sakura_edition_design_and_settings PASS
+
+check
+SELF_CHECK_OK=True
+JP=yoru ni kake ru
+KR=yeongwonhi
+BT_WINRT=True
+UIA=True
+TAB_UIA=True
+BRAND_OK=True
+BRAND={'Icon.png': True, 'Logo.png': True, 'Logo_dark.png': True, 'Banner.png': True, 'BentoBar.ico': True}

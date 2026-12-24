@@ -1,0 +1,191 @@
+diff --git a/src/instance.py b/src/instance.py
+new file mode 100644
+index 0000000..a091fc3
+--- /dev/null
++++ b/src/instance.py
+@@ -0,0 +1,72 @@
++"""Windows session guard. The OS releases the byte lock even on crash."""
++import ctypes
++import hashlib
++import msvcrt
++import os
++from pathlib import Path
++import time
++
++from PySide6.QtCore import QObject, Signal, QTimer
++from PySide6.QtNetwork import QLocalServer, QLocalSocket
++
++
++class Instance(QObject):
++    requested = Signal(bytes)
++
++    def __init__(self, namespace="BentoBar"):
++        super().__init__()
++        sid = ctypes.c_uint()
++        if not ctypes.windll.kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(sid)):
++            raise ctypes.WinError()
++        home = Path(os.environ["LOCALAPPDATA"])
++        user = hashlib.sha256(str(home).casefold().encode()).hexdigest()[:24]
++        self.name = f"{namespace}-{user}-{sid.value}"
++        self.lock = (home / (self.name + ".lock")).open("a+b")
++        self.server = QLocalServer(self)
++        self.server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
++        self.server.newConnection.connect(self.accept)
++
++    def enter(self, lab):
++        self.lock.seek(0)
++        try:
++            msvcrt.locking(self.lock.fileno(), msvcrt.LK_NBLCK, 1)
++        except OSError:
++            self.forward(b"L" if lab else b"F")
++            return False
++        if not self.server.listen(self.name):
++            raise OSError(self.server.errorString())
++        return True
++
++    def forward(self, action):
++        deadline = time.monotonic() + 6
++        while time.monotonic() < deadline:
++            peer = QLocalSocket()
++            peer.connectToServer(self.name)
++            if peer.waitForConnected(300):
++                peer.write(action)
++                peer.flush()
++                if (peer.bytesAvailable() or peer.waitForReadyRead(5000)) and bytes(peer.readAll()) == b"K":
++                    return
++                break
++            time.sleep(.05)
++        raise OSError("No se recibió confirmación de la primera instancia.")
++
++    def accept(self):
++        peer = self.server.nextPendingConnection()
++        if peer is None:
++            return
++        peer.setReadBufferSize(2)
++        peer.disconnected.connect(peer.deleteLater)
++        QTimer.singleShot(3000, peer, peer.abort)
++
++        def receive():
++            action = bytes(peer.readAll())
++            peer.readyRead.disconnect(receive)
++            if action in (b"L", b"F"):
++                self.requested.emit(action)
++                peer.write(b"K")
++            peer.disconnectFromServer()
++
++        peer.readyRead.connect(receive)
++        if peer.bytesAvailable():
++            receive()
+diff --git a/src/main.py b/src/main.py
+index a76933f..968cdb5 100644
+--- a/src/main.py
++++ b/src/main.py
+@@ -130,6 +130,17 @@ def main() -> int:
+     app.setApplicationName("BentoBar")
+     app.setWindowIcon(get_app_icon())
+ 
++    if not args.smoke_test:
++        from src.instance import Instance
++        try:
++            instance = Instance()
++            if not instance.enter(args.sakura_pulse):
++                return 0
++        except OSError as error:
++            from PySide6.QtWidgets import QMessageBox
++            QMessageBox.warning(None, "BentoBar", f"No se pudo asegurar una única instancia.\n{error}")
++            return 1
++
+     cfg = load_config()
+     get_theme_manager().configure(
+         mode=cfg.theme_mode,
+@@ -576,15 +587,30 @@ def main() -> int:
+     notch.show()
+     tray.show()
+ 
++    pulse_panel = None
++
++    def activate(action):
++        nonlocal pulse_panel
++        if action == b"L" and pulse_panel is None:
++            from src.ui.sakura_pulse import PulseTestPanel
++            from PySide6.QtGui import QAction
++            pulse_panel = PulseTestPanel(notch._mini_dot, controller, phone_audio)
++            pulse_action = QAction("Sakura Beat · Diagnóstico experimental", tray)
++            pulse_action.triggered.connect(lambda: activate(b"L"))
++            tray.contextMenu().insertAction(tray.contextMenu().actions()[-1], pulse_action)
++            app.aboutToQuit.connect(pulse_panel.close)
++        if action == b"L" or (pulse_panel and pulse_panel.isVisible()):
++            pulse_panel.showNormal()
++            pulse_panel.raise_()
++            pulse_panel.activateWindow()
++        else:
++            notch.show()
++            notch.raise_()  # The compact bar intentionally never steals keyboard focus.
++
++    if not args.smoke_test:
++        instance.requested.connect(activate)
+     if args.sakura_pulse:
+-        from src.ui.sakura_pulse import PulseTestPanel
+-        pulse_panel = PulseTestPanel(notch._mini_dot, controller, phone_audio)
+-        pulse_panel.show()
+-        from PySide6.QtGui import QAction
+-        pulse_action = QAction("Sakura Beat · Diagnóstico experimental", tray)
+-        pulse_action.triggered.connect(lambda: (pulse_panel.show(), pulse_panel.raise_()))
+-        tray.contextMenu().insertAction(tray.contextMenu().actions()[-1], pulse_action)
+-        app.aboutToQuit.connect(pulse_panel.close)
++        activate(b"L")
+ 
+     if args.smoke_test:
+         demo_track = TrackInfo(
+diff --git a/tests/test_instance.py b/tests/test_instance.py
+new file mode 100644
+index 0000000..b093f5b
+--- /dev/null
++++ b/tests/test_instance.py
+@@ -0,0 +1,46 @@
++"""Real competing processes without application transports."""
++import subprocess
++import sys
++import unittest
++import uuid
++
++
++def launch(group, mode):
++    return subprocess.Popen([sys.executable, "-m", "tests.test_instance", group, mode],
++                            stdout=subprocess.PIPE, text=True)
++
++
++class InstanceTests(unittest.TestCase):
++    def test_race_exit_and_crash(self):
++        group = uuid.uuid4().hex
++        for modes in (("normal", "normal"), ("normal", "lab")):
++            first = launch(group, modes[0])
++            if modes[1] == "lab":
++                self.assertEqual(first.stdout.readline().strip(), "owner")
++            second = launch(group, modes[1])
++            logs = [p.communicate(timeout=12)[0] for p in (first, second)]
++            self.assertEqual(sorted(logs), sorted(["owner\nF\n" if modes[1] == "normal" else "L\n", "client\n"]))
++            self.assertEqual([first.returncode, second.returncode], [0, 0])
++        crash = launch(group, "crash")
++        self.assertEqual(crash.communicate(timeout=6)[0], "owner\n")
++        self.assertEqual(crash.returncode, 7)
++        restart = launch(group, "restart")
++        self.assertEqual(restart.communicate(timeout=6)[0], "owner\n")
++
++
++if __name__ == "__main__":
++    import os
++    from PySide6.QtCore import QCoreApplication, QTimer
++    from src.instance import Instance
++    app = QCoreApplication([])
++    guard = Instance(sys.argv[1])
++    if not guard.enter(sys.argv[2] == "lab"):
++        print("client")
++    else:
++        print("owner", flush=True)
++        if sys.argv[2] == "crash":
++            os._exit(7)
++        if sys.argv[2] != "restart":
++            guard.requested.connect(lambda action: (print(action.decode()), QTimer.singleShot(150, app.quit)))
++            QTimer.singleShot(8000, app.quit)
++            app.exec()
