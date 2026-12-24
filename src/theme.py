@@ -84,6 +84,9 @@ class ThemeTokens:
     lavender: str
     lavender_light: str
     is_high_contrast: bool = False
+    pulse_flower: str = SAKURA_PINK
+    pulse_bars: str = MIDNIGHT_INDIGO
+    pulse_pause: str = "#D2A4D7"
 
 
 SAKURA_DARK = ThemeTokens(

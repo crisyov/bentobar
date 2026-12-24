@@ -103,6 +103,8 @@ def _run_self_check(out_file: str = "") -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="BentoBar")
+    parser.add_argument("--sakura-pulse", action="store_true",
+                        help="Open native Sakura Pulse / Sakura Beat development diagnostics.")
     parser.add_argument(
         "--smoke-test",
         action="store_true",
@@ -573,6 +575,16 @@ def main() -> int:
         notch._apply_state_immediate(NotchState.HIDDEN_STUB)
     notch.show()
     tray.show()
+
+    if args.sakura_pulse:
+        from src.ui.sakura_pulse import PulseTestPanel
+        pulse_panel = PulseTestPanel(notch._mini_dot, controller, phone_audio)
+        pulse_panel.show()
+        from PySide6.QtGui import QAction
+        pulse_action = QAction("Sakura Beat · Diagnóstico experimental", tray)
+        pulse_action.triggered.connect(lambda: (pulse_panel.show(), pulse_panel.raise_()))
+        tray.contextMenu().insertAction(tray.contextMenu().actions()[-1], pulse_action)
+        app.aboutToQuit.connect(pulse_panel.close)
 
     if args.smoke_test:
         demo_track = TrackInfo(

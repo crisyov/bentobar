@@ -9,10 +9,12 @@ import threading
 import time
 from typing import Callable, Optional
 import wave
+import weakref
 
 import numpy as np
 
 from src.models import MediaSourceType, PlaybackState, TrackInfo
+from src.spectrum import SpectrumSample, make_sample, spectrum_edges
 
 try:
     import pyaudiowpatch as pyaudio
@@ -52,7 +54,7 @@ class AudioLoopbackRecognizer:
 
         self._running = False
         self._enabled = True
-        self._recog_enabled = True
+        self._recog_enabled = _SHAZAM_AVAILABLE
         self._thread: Optional[threading.Thread] = None
         self._lock = threading.Lock()
 
@@ -80,6 +82,9 @@ class AudioLoopbackRecognizer:
         self._recognizing = False
         self._need_fresh_recog = True
         self._device_name = ""
+        self._spectrum_sample: Optional[SpectrumSample] = None
+        self._spectrum_times = deque(maxlen=64)
+        self._spectrum_metadata_owners = weakref.WeakSet()
 
     @property
     def available(self) -> bool:
@@ -101,13 +106,15 @@ class AudioLoopbackRecognizer:
 
     def set_recognition_enabled(self, enabled: bool) -> None:
         """Enable/disable Shazam network calls while keeping local loopback equalizer running."""
-        self._recog_enabled = enabled
-        if not enabled:
+        self._recog_enabled = bool(enabled and _SHAZAM_AVAILABLE)
+        if not self._recog_enabled:
             with self._lock:
                 self._current_track = None
+                self._ring.clear()
+                self._ring_frames = 0
 
     def start(self) -> None:
-        if self._running or not self.available:
+        if self._running or not _PYAUDIO_AVAILABLE:
             return
         self._running = True
         self._thread = threading.Thread(target=self._worker_main, name="AudioLoopbackWorker", daemon=True)
@@ -175,6 +182,23 @@ class AudioLoopbackRecognizer:
         with self._lock:
             return list(self._bands), self._rms
 
+    def get_spectrum_sample(self) -> Optional[SpectrumSample]:
+        """Latest immutable sample, stamped in the audio callback, not on UI delivery."""
+        with self._lock:
+            return self._spectrum_sample
+
+    def acquire_spectrum_metadata(self, owner) -> None:
+        """Request numeric metadata only; does not open audio or enable recognition."""
+        with self._lock:
+            self._spectrum_metadata_owners.add(owner)
+
+    def release_spectrum_metadata(self, owner) -> None:
+        with self._lock:
+            self._spectrum_metadata_owners.discard(owner)
+            if not self._spectrum_metadata_owners:
+                self._spectrum_sample = None
+                self._spectrum_times.clear()
+
     def is_audio_active(self) -> bool:
         with self._lock:
             if self._last_active_mono <= 0:
@@ -218,6 +242,8 @@ class AudioLoopbackRecognizer:
         with self._lock:
             self._ring.clear()
             self._ring_frames = 0
+            self._spectrum_sample = None
+            self._spectrum_times.clear()
 
         frames_per_buffer = max(512, int(rate * 0.04))  # ~40ms chunks
 
@@ -279,15 +305,17 @@ class AudioLoopbackRecognizer:
             mono = arr_i16.reshape(-1, channels).mean(axis=1).astype(np.float32) / 32768.0
 
         rms = float(np.sqrt(np.mean(mono * mono))) if mono.size else 0.0
-        bands = self._compute_spectrum_bands(mono, self._sample_rate, 16)
+        bands, amplitudes = self._analyze_spectrum(mono, self._sample_rate, 16,
+                                                   include_linear=bool(self._spectrum_metadata_owners))
         now = time.monotonic()
 
         with self._lock:
-            self._ring.append(arr_i16.copy())
-            self._ring_frames += len(arr_i16) // channels
-            while self._ring_frames > self._max_ring_frames and self._ring:
-                dropped = self._ring.popleft()
-                self._ring_frames -= len(dropped) // channels
+            if self._recog_enabled:
+                self._ring.append(arr_i16.copy())
+                self._ring_frames += len(arr_i16) // channels
+                while self._ring_frames > self._max_ring_frames and self._ring:
+                    dropped = self._ring.popleft()
+                    self._ring_frames -= len(dropped) // channels
 
             self._rms = rms
             # Crisp fast-attack / gentle-release smoothing across 16 bands
@@ -308,6 +336,15 @@ class AudioLoopbackRecognizer:
                     self._was_silent = True
 
             bands_copy = list(self._bands)
+            if self._spectrum_metadata_owners and len(amplitudes) == 16:
+                stamp = time.perf_counter()
+                self._spectrum_times.append(stamp)
+                span = self._spectrum_times[-1]-self._spectrum_times[0]
+                producer_hz = (len(self._spectrum_times)-1)/span if span > 0 else 0.
+                self._spectrum_sample = make_sample(
+                    stamp, self._sample_rate, min(1024, mono.size),
+                    amplitudes, bands_copy, rms, self._device_name, producer_hz,
+                )
 
         if self.on_spectrum:
             self.on_spectrum(bands_copy, rms)
@@ -318,8 +355,13 @@ class AudioLoopbackRecognizer:
         sample_rate: int,
         num_bands: int = 16,
     ) -> list[float]:
+        return AudioLoopbackRecognizer._analyze_spectrum(mono, sample_rate, num_bands, include_linear=False)[0]
+
+    @staticmethod
+    def _analyze_spectrum(mono, sample_rate, num_bands=16, include_linear=True):
         if mono.size < 128 or num_bands <= 0:
-            return [0.0] * max(0, num_bands)
+            zeros = [0.0] * max(0, num_bands)
+            return zeros, list(zeros)
 
         n = min(1024, mono.size)
         seg = mono[-n:]
@@ -327,8 +369,10 @@ class AudioLoopbackRecognizer:
         fft_mag = np.abs(np.fft.rfft(seg * window))
         freqs = np.fft.rfftfreq(n, d=1.0 / sample_rate)
 
-        edges = np.geomspace(45.0, min(11000.0, sample_rate * 0.45), num_bands + 1)
+        edges = spectrum_edges(sample_rate, num_bands)
         out: list[float] = []
+        amplitudes: list[float] = []
+        amplitude_denominator = max(1., float(window.sum())) if include_linear else 1.
         for i in range(num_bands):
             low = float(edges[i])
             high = float(edges[i + 1])
@@ -340,7 +384,10 @@ class AudioLoopbackRecognizer:
                 val = float(fft_mag[nearest])
             norm = min(1.0, max(0.0, np.log1p(val * 2.1) / 3.3))
             out.append(norm)
-        return out
+            # Fixed full-scale amplitude reference; same FFT, no second transform.
+            if include_linear:
+                amplitudes.append(min(1., max(0., 2.*val/amplitude_denominator)))
+        return out, amplitudes
 
     @staticmethod
     def _compute_4band_spectrum(mono: np.ndarray, sample_rate: int) -> list[float]:

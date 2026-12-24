@@ -1,5 +1,32 @@
 # Changelog — BentoBar
 
+## Sakura Beat v0.2 — integración experimental (2026-12-24)
+- BentoBar permanece en 2.0.0. SVG, colores y transiciones aprobadas conservados.
+- Adaptador optativo a estados SMTC/ADB y a la FFT existente de la mezcla WASAPI.
+- Metadatos numéricos bajo suscripción, magnitudes lineales del mismo FFT,
+  reducción por solapamiento de frecuencias, suavizado temporal, silencio y caducidad.
+- Sin nueva captura, grabación, analizador FFT o llamada Shazam desde Beat.
+- Bass Pulse experimental con detección de cambios de energía, desactivado por defecto.
+- Timer adaptativo 50/16 ms y omisión de repintados subpíxel en reposo pequeño.
+- Diagnóstico ampliado y reapertura desde la bandeja solo con `--sakura-pulse`.
+- 18 pruebas nuevas numéricas/de ciclo de vida; se mantienen las 7 pruebas Pulse.
+- Auditoría y mediciones de 3 × 30 s documentadas en `docs/sakura-beat-v020.md`.
+
+## Sakura Pulse v0.1.1 — transiciones experimentales (2026-12-24)
+- Conserva SVG, proporciones, colores finales y respiración aprobados en v0.1.
+- Transición interrumpible de geometría, opacidad, color y escala con curva
+  cubic-bezier(0.4, 0, 0.2, 1), tiempo monotónico y una sola transición por emblema.
+- Música → pausa 300 ms; pausa → música 250 ms; música → reposo 400 ms.
+- Panel con cámara lenta al 25%, ciclo cada 3 s, estado, duración y FPS de pintura.
+- Ocultar/minimizar suspende el tiempo; pausa detiene el timer al terminar;
+  tamaño y velocidad no reinician la fase. Pruebas de interrupción y medición local.
+
+## Sakura Pulse v0.1 — experimental (2026-12-24)
+- Opción local `--sakura-pulse`, desactivada en el arranque normal y sin persistencia.
+- Emblema QPainter con trazado exacto del SVG, respiración, música simulada y pausa.
+- Panel externo con estados manuales, tamaños, fotograma t=0 y movimiento reducido.
+- Pruebas de geometría, comparación SVG y ciclo de vida; cierre restaura el emblema previo.
+
 ## [2.0.0] — Sakura Edition (2026-12-23)
 ### Identidad visual y rediseño completo
 - **Nuevos recursos de marca** en `assets/branding/`: `Icon.png`, `Logo.png`, `Logo_dark.png` (variante en Warm Ivory para fondos oscuros), `Banner.png`, `BentoBar.ico` (9 tamaños: `16`–`256 px`), y `check_dark.png` / `check_light.png`.

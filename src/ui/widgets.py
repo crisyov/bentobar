@@ -1868,7 +1868,26 @@ class SakuraEmblemWidget(QWidget):
         self._levels: list[float] = list(self._REST_LEVELS)
         self._playing = False
         self._eq_enabled = True
+        self._pulse = None
         self.setFixedSize(self._base_size, self._base_size)
+
+    def setPulsePreview(self, enabled: bool, state: str = "idle",
+                        frozen: bool = False, reduced: bool = False,
+                        rate: float = 1.) -> None:
+        from src.ui.sakura_pulse import PulseRenderer
+        if self._pulse is None:
+            self._pulse = PulseRenderer(self)
+        self._pulse.configure(enabled, state, frozen, reduced, rate)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self._pulse is not None:
+            self._pulse.sync_visibility()
+
+    def hideEvent(self, event) -> None:
+        if self._pulse is not None:
+            self._pulse.suspend()
+        super().hideEvent(event)
 
     def setScale(self, scale: float) -> None:
         sz = max(14, int(round(self._base_size * max(0.8, float(scale)))))
@@ -1893,13 +1912,17 @@ class SakuraEmblemWidget(QWidget):
                 avg = sum(float(v) for v in chunk) / max(1, len(chunk))
                 out.append(max(0.24, min(0.98, avg)))
             self._levels = out
-        self.update()
+        if self._pulse is None or not self._pulse.enabled:
+            self.update()  # Legacy spectrum ticks must not bypass Pulse's adaptive clock.
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         tok = get_theme_manager().tokens
         w, h = float(self.width()), float(self.height())
+        if self._pulse is not None and self._pulse.enabled:
+            self._pulse.paint(painter, w, h)
+            return
         cx, cy = w / 2.0, h / 2.0
         r = min(w, h) * 0.45
 

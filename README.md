@@ -10,6 +10,12 @@ Barra interactiva compacta para **Windows 11** inspirada en la estética **Sakur
 
 ## Novedades en v2.0.0 — Sakura Edition
 
+El desarrollo experimental de **Sakura Pulse / Sakura Beat** se realiza por fases,
+con revisión visual y activación optativa mediante `--sakura-pulse`. Consulta
+[cómo estamos trabajando](docs/COMO_TRABAJAMOS.md) y el
+[informe técnico de Sakura Beat v0.2](docs/sakura-beat-v020.md), que detalla las
+pruebas completadas y la validación multimedia física pendiente.
+
 - **Identidad visual Sakura nocturna**: paleta centralizada (`#100D19`, `#191321`, `#F69BCC`, `#FFF0DE`, `#9575AD`) con soporte en tiempo real para **Sakura Dark**, **Sakura Light** y **Seguir configuración de Windows** (además de *Alto contraste*). Consulta [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md).
 - **Emblema y pétalos Sakura**: flor de 5 pétalos con 3 barras de ecualizador animadas durante reproducción, placeholder Sakura cuando no hay portada y pétalos sutiles click-through al expandir o cambiar de tema (desactivables, 0% CPU en reposo).
 - **Ventana de Configuración y Acerca de**: 9 secciones funcionales (General, Apariencia con vista previa en vivo, Animaciones, Reloj, Multimedia, Letras y Romaji, Notificaciones, Rendimiento y Acerca de con banner y logotipo oficial).

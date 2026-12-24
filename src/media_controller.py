@@ -81,6 +81,12 @@ class MediaController(QObject):
     def adb_source(self) -> AdbSource:
         return self._adb
 
+    def get_active_track(self) -> TrackInfo:
+        """Copy of the latest snapshot for optional observers; never starts services."""
+        from dataclasses import replace
+        with self._poll_lock:
+            return replace(self._active_track)
+
     @property
     def audio_recognizer(self) -> AudioLoopbackRecognizer:
         return self._audio

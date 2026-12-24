@@ -1,5 +1,55 @@
 # BentoBar — Sistema de Diseño (Sakura Edition)
 
+### Sakura Beat v0.2 (solo desarrollo, `--sakura-pulse`)
+Se conservan el trazado, viewBox, paleta y transiciones v0.1.1. Las barras reales
+mantienen x=420/569/717, ancho=113, radio=56 y base y=837. Su altura va desde
+113 hasta 350/518/408 según graves/medios/agudos normalizados. Estos máximos
+corresponden a los límites del movimiento simulado aprobado. El silencio conserva
+PLAYING con alturas mínimas; solo el estado multimedia verificable decide pausa.
+
+La flor permanece estable en música, salvo Bass Pulse explícito del panel:
+escala 1–1.04 por defecto, ajustable hasta 1.08, centrada en (627,627), sin tocar
+el layout. Su envolvente usa attack 35 ms/release 160 ms, con refractario de 250 ms
+y detección relativa a energía reciente, sin BPM. Movimiento reducido y fotograma
+fijo lo desactivan. Una cola existente decae suavemente al cambiar canción/estado.
+
+Reposo: reloj de 50 ms, respiración original de 4 s. En tamaños <=40 se omiten
+repintados con desplazamiento estimado <0.025 unidades lógicas, sin reiniciar fase.
+Música/transición: timer 16 ms. Pausa final/oculto/minimizado/reducción: detenido.
+Las actualizaciones del ecualizador anterior conservan sus datos, pero no fuerzan
+repintado del emblema experimental fuera de su reloj adaptativo.
+
+El diagnóstico es externo a la barra. Usa tokens del tema en sus dos pestañas.
+Manual y música simulada no suscriben servicios; multimedia real admite decoración
+opcional sin FFT; espectro real nunca usa esa decoración. La FFT física puede
+observarse en el panel aunque el emblema siga en reposo por ausencia de reproductor.
+Sus gráficos no son reproducción de audio ni mediciones de presentación del monitor.
+
+### Refinamiento Sakura Pulse v0.1.1 (experimental)
+Sin cambios a la geometría ni a los estados finales aprobados. `PulseAnimation`
+interpola x/y/altura/opacidad de las tres barras, mezcla de color y escala con
+`QEasingCurve` cubic-bezier(0.4, 0, 0.2, 1). Duraciones hacia pausa/música/reposo:
+300/250/400 ms. Captura los valores visibles al interrumpir; el destino musical
+permanece dinámico y un término de velocidad saliente amortiguado suaviza el reposo.
+La convergencia a pausa es monótona. La respiración conserva 4 s y [0.982, 1.018].
+Un QTimer de 16 ms por emblema solicita repintado; perf_counter determina el tiempo.
+Pausa final, movimiento reducido, fotograma fijo, ocultación y minimización detienen
+ese timer. Al recuperar visibilidad continúa el tiempo suspendido. Cambiar tamaño
+o velocidad no reinicia el ciclo. El ciclo automático de depuración usa un timer
+independiente de 3 s y se detiene al ocultar/minimizar/cerrar el panel.
+El indicador FPS cuenta llamadas de pintura, no presentaciones del compositor.
+
+### Experimento Sakura Pulse v0.1 (solo `--sakura-pulse`)
+El emblema compacto conserva ubicación, tamaño y eventos. QPainter reproduce el viewBox
+1254 × 1254 y las curvas cuadráticas de `SakuraPulse/Sakura.svg`, sin fondo cuadrado.
+Tokens `pulse_flower`, `pulse_bars`, `pulse_pause`: #F69BCC, #190537 y #D2A4D7.
+Estos colores de identidad se conservan también en tema claro; alto contraste usa
+`accent` y `text_on_accent`. Los controles del panel usan los tokens del tema activo.
+Reposo: escala centrada 1 + .018 sin(πt/2). Música: tres barras con base y=837
+y alturas del prototipo. Pausa: dos barras 113 × 340, y=460, x=476/665.
+Fotograma fijo y movimiento reducido usan t=0; pausa y ocultación detienen el timer.
+El selector de tamaño afecta la comparación del panel; la barra mantiene su escala.
+
 Identidad visual: **Sakura nocturna** (*Ma* / minimalismo japonés contemporáneo para Windows 11).
 
 ## 1. Principios de diseño
