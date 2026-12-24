@@ -6,6 +6,7 @@ import time
 
 from PySide6.QtCore import QObject, Signal, Slot
 
+from src.hard_pulse import HardPulse, Impact, REST
 from src.models import MediaSourceType, PlaybackState, TrackInfo
 from src.spectrum import SpectrumSample, finite_unit
 
@@ -16,6 +17,7 @@ class BeatVisual:
     decorative: float
     scale: float
     mode: str
+    impact: Impact = REST
 
 
 class BassPulse:
@@ -83,6 +85,8 @@ class SakuraBeatController(QObject):
         self.release = (.150, .180, .120)
         self.smoothing = 1.
         self.bass = BassPulse()
+        self.hard = HardPulse()
+        self.hits = 0
 
     @property
     def stale_after(self):
@@ -146,6 +150,7 @@ class SakuraBeatController(QObject):
         self.received.clear()
         self._targets = (0.,)*3
         self.bass.clear()
+        self.hard.clear()
         self.track = TrackInfo()
         self.source = "none"
         self.authority = False
@@ -200,6 +205,7 @@ class SakuraBeatController(QObject):
         self.accept_after = self.clock()
         self._targets = (0.,)*3
         self.silent = True
+        self.hard.clear()
         self.bass.clear(keep_tail=True)
 
     @Slot(object)
@@ -230,6 +236,7 @@ class SakuraBeatController(QObject):
             self.visual_state = state
             if state != "music":
                 self._targets = (0.,)*3
+                self.hard.clear()
                 self.bass.clear(keep_tail=True)
             else:
                 self._invalidate()  # Residual pre-resume samples cannot animate a new playback.
@@ -244,6 +251,8 @@ class SakuraBeatController(QObject):
 
     def receive_sample(self, sample: SpectrumSample):
         now = self.clock()
+        if now-sample.timestamp > self.stale_after:
+            self.hard.clear()
         if (self.visual_state != "music" or not self.authority or self._route_lost or not self.fft_route_available
                 or len(sample.amplitudes) != 16 or len(sample.edges) != 17
                 or not math.isfinite(sample.timestamp) or sample.timestamp < self.accept_after
@@ -258,6 +267,7 @@ class SakuraBeatController(QObject):
             if sample.device != self.sample.device:
                 self._targets = (0.,)*3
                 self.bass.clear()
+                self.hard.clear()
         self.sample = sample
         self.received.append(sample.timestamp)
         rms = finite_unit(sample.rms)
@@ -265,6 +275,10 @@ class SakuraBeatController(QObject):
             self.silent = rms < self.SILENCE_EXIT
         else:
             self.silent = rms <= self.SILENCE_ENTER
+        if self.silent or not self.bass.enabled:
+            self.hard.clear()
+        elif self.hard.feed(sample.three[0], sample.timestamp):
+            self.hits += 1
         self._targets = tuple(finite_unit(x/self.REFERENCE_AMPLITUDE) for x in sample.three) if not self.silent else (0.,)*3
         self.bass.feed(self._targets[0]**2, sample.timestamp)
         return True
@@ -277,6 +291,8 @@ class SakuraBeatController(QObject):
         active = self.visual_state == "music" and self.authority and not self._route_lost
         # Split exactly at expiry: results do not depend on render frame spacing.
         fresh_dt = max(0., min(now, deadline)-self._time) if active else 0.
+        if now > deadline:
+            self.hard.clear()
         stale_dt = dt-fresh_dt
         values = list(self.levels)
         for i in range(3):
@@ -291,7 +307,8 @@ class SakuraBeatController(QObject):
         self._time = now
 
     def visual(self):
-        self._advance(self.clock())
+        now = self.clock()
+        self._advance(now)
         if self.visual_state != "music":
             mode = self.visual_state
         elif not self.fresh:
@@ -303,4 +320,5 @@ class SakuraBeatController(QObject):
         if self.visual_state == "music" and self.fresh and self.decorative_weight > .001:
             mode += " · mezcla transitoria simulada"
         # Silence/staleness stop new onsets; an existing pulse still releases smoothly.
-        return BeatVisual(self.levels, self.decorative_weight, self.bass.scale(self.clock()), mode)
+        return BeatVisual(self.levels, self.decorative_weight, self.bass.scale(now), mode,
+                          self.hard.frame(now) if self.bass.enabled and self.fresh else REST)

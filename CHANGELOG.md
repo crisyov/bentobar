@@ -1,5 +1,10 @@
 # Changelog — BentoBar
 
+## Sakura Beat v0.3 — Hard Pulse (laboratorio)
+- Vista simultánea A/B con Bass Pulse v0.2 y tres perfiles de impacto sobre el grave lineal.
+- Una entrada y un reloj por par. Medidas de pintura, flujo, umbral y pico en el diagnóstico.
+- BentoBar sigue en 2.0.0. Pendiente de revisión con música real.
+
 ## Sakura Beat v0.2 — integración experimental (2026-12-24)
 - BentoBar permanece en 2.0.0. SVG, colores y transiciones aprobadas conservados.
 - Adaptador optativo a estados SMTC/ADB y a la FFT existente de la mezcla WASAPI.

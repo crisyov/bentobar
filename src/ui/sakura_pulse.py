@@ -1,4 +1,4 @@
-"""Sakura Pulse native rendering and opt-in Sakura Beat v0.2 diagnostics."""
+"""Sakura Pulse native rendering and opt-in Sakura Beat v0.3 diagnostics."""
 from __future__ import annotations
 
 import math
@@ -6,9 +6,11 @@ import re
 import time
 from collections import deque
 from dataclasses import dataclass
+from functools import lru_cache
+from src.hard_pulse import Impact, REST
 
 from PySide6.QtCore import QObject, QTimer, Qt, QRectF, QEasingCurve, QPointF, Signal, QEvent
-from PySide6.QtGui import QColor, QPainterPath
+from PySide6.QtGui import QColor, QPainterPath, QPainter, QImage, QPen
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QHBoxLayout, QLabel, QVBoxLayout,
     QWidget, QTabWidget, QDoubleSpinBox, QGridLayout,
@@ -58,6 +60,8 @@ class VisualFrame:
     lavender: float
     # Always three bars, including the invisible central bar in pause.
     bars: tuple[tuple[float, float, float, float, float], ...]
+
+    impact: Impact = REST
 
     def values(self):
         return (self.scale, self.lavender, *(v for bar in self.bars for v in bar))
@@ -122,7 +126,9 @@ class PulseAnimation:
         )
         if self.music_provider is not None or self.source.scale > 1.018:
             scale = self.source.scale+(target.scale-self.source.scale)*amount
-            result = VisualFrame(min(1.08, max(.982, scale)), result.lavender, result.bars)
+            result = VisualFrame(min(1.08, max(.982, scale)), result.lavender, result.bars,
+                                 Impact(1+(target.impact.scale-1)*amount,
+                                        target.impact.glow*amount, target.impact.opening*amount))
         return result
 
     def transition_to(self, state, now):
@@ -143,7 +149,35 @@ class PulseAnimation:
         self.velocity = (0.,)*17 if state == "pause" else velocity
 
 
+@lru_cache(maxsize=8)
+def pink_halo(color):
+    image = QImage(512, 512, QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.scale(512/1254, 512/1254)
+    for width in range(80, 0, -8):
+        pen = QPen(QColor(color), width)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setOpacity(.17)
+        painter.setPen(pen)
+        painter.drawPath(FLOWER_PATH)
+    painter.end()
+    return image
+
+
 class PulseRenderer(QObject):
+    comparison = False
+    use_hard = False
+    peak = 1.
+    last_scale = 1.
+
+    @property
+    def p95_ms(self):
+        times = list(self._paint_times)
+        intervals = sorted((b-a)*1000 for a, b in zip(times, times[1:]))
+        return intervals[math.ceil(.95*len(intervals))-1] if intervals else 0.
+
     painted = Signal()
 
     def __init__(self, widget, clock=time.perf_counter):
@@ -262,6 +296,23 @@ class PulseRenderer(QObject):
     def paint(self, painter, width, height):
         frame = self.current_frame()
         self._last_idle_scale = frame.scale if self.state == "idle" else None
+        # One paint, one transition clock and one spectrum snapshot for the pair.
+        if self.comparison:
+            self.draw(painter, width/2, height, frame, False)
+            painter.save()
+            painter.translate(width/2, 0)
+            self.draw(painter, width/2, height, frame, True)
+            painter.restore()
+        else:
+            self.draw(painter, width, height, frame, self.use_hard)
+        now = self.clock()
+        self._paint_times.append(now)
+        while len(self._paint_times) > 2 and self._paint_times[0] < now-1.:
+            self._paint_times.popleft()
+        self.paint_count += 1
+        self.painted.emit()
+
+    def draw(self, painter, width, height, frame, hard):
         tokens = get_theme_manager().tokens
         pink, lavender = QColor(tokens.pulse_flower), QColor(tokens.pulse_pause)
         flower = QColor.fromRgbF(*(
@@ -272,12 +323,29 @@ class PulseRenderer(QObject):
             flower, ink = QColor(tokens.accent), tokens.text_on_accent
         painter.save()
         painter.translate(width/2, height/2)
-        factor = min(width, height)/1254 * frame.scale
+        # Preserve idle breathing and manual states. B replaces A during live music.
+        live = hard and self.animation.music_provider is not None
+        factor = min(width, height)/1254 * (1. if live and (self.state != "idle" or self.animation.is_transitioning(self.elapsed)) else frame.scale)
+        impact = frame.impact if live and not (self.frozen or self.reduced) else REST
         painter.scale(factor, factor)
         painter.translate(-627, -627)
         painter.setPen(Qt.PenStyle.NoPen)
+        painter.save()
+        painter.translate(627, 627)
+        scale = min(impact.scale, 627/534)
+        self.last_scale = scale
+        self.peak = max(self.peak, scale)
+        painter.scale(scale, scale)
+        painter.translate(-627, -627)
+        if impact.glow and min(width, height) >= 24 and not tokens.is_high_contrast:
+            painter.save()
+            painter.setOpacity(painter.opacity()*impact.glow)
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            painter.drawImage(QRectF(0, 0, 1254, 1254), pink_halo(flower.name()))
+            painter.restore()
         painter.setBrush(flower)
         painter.drawPath(FLOWER_PATH)
+        painter.restore()
         painter.setBrush(QColor(ink))
         opacity = painter.opacity()
         for x, y, w, h, alpha in frame.bars:
@@ -285,12 +353,6 @@ class PulseRenderer(QObject):
                 painter.setOpacity(opacity*alpha)
                 painter.drawRoundedRect(QRectF(x, y, w, h), 56, 56)
         painter.restore()
-        now = self.clock()
-        self._paint_times.append(now)
-        while len(self._paint_times) > 2 and self._paint_times[0] < now-1.:
-            self._paint_times.popleft()
-        self.paint_count += 1
-        self.painted.emit()
 
 
 def beat_music_frame(visual, seconds):
@@ -300,7 +362,7 @@ def beat_music_frame(visual, seconds):
         height = 113.+visual.levels[i]*((350., 518., 408.)[i]-113.)
         height += (decoration.bars[i][3]-height)*visual.decorative
         bars.append((x, 837.-height, w, height, alpha))
-    return VisualFrame(visual.scale, 0., tuple(bars))
+    return VisualFrame(visual.scale, 0., tuple(bars), visual.impact)
 
 
 class SpectrumMeter(QWidget):
@@ -339,17 +401,29 @@ class PulseTestPanel(QDialog):
         self.media, self.phone = media, phone
         self.beat = SakuraBeatController(self)
         self._applying = False
-        self.setWindowTitle("Sakura Beat v0.2 · Diagnóstico experimental")
+        self.setWindowTitle("Sakura Beat v0.3 · Hard Pulse · Diagnóstico experimental")
         self.setMinimumWidth(880)
         outer = QHBoxLayout(self)
         left = QWidget(self)
         outer.addWidget(left, 3)
         layout = QVBoxLayout(left)
-        layout.addWidget(QLabel("Sakura Beat v0.2 · BentoBar 2.0.0"))
+        layout.addWidget(QLabel("Sakura Beat v0.3 · Hard Pulse · BentoBar 2.0.0"))
         self.origin = QComboBox()
         self.origin.addItems(["Manual", "Música simulada", "Multimedia real", "Espectro real (sin decoración)"])
         layout.addWidget(self.origin)
-        self.hero = SakuraEmblemWidget(size=198)
+        row = QHBoxLayout()
+        self.variant, self.profile = QComboBox(), QComboBox()
+        self.variant.addItems(["A · v0.2", "B · v0.3"])
+        self.profile.addItems(["Hard", "Balanced", "Soft"])
+        for item in (QLabel("Barra"), self.variant, QLabel("Perfil B"), self.profile):
+            row.addWidget(item)
+        layout.addLayout(row)
+        labels = QHBoxLayout()
+        for title in ("A · Bass Pulse", "B · Hard Pulse"):
+            labels.addWidget(QLabel(title), 1, Qt.AlignmentFlag.AlignCenter)
+        layout.addLayout(labels)
+        self.hero = SakuraEmblemWidget(size=170)
+        self.hero.setFixedSize(360, 170)
         layout.addWidget(self.hero, alignment=Qt.AlignmentFlag.AlignCenter)
         self.state = QComboBox()
         for label, value in (("Reposo", "idle"), ("Música simulada", "music"), ("Pausa", "pause")):
@@ -394,8 +468,11 @@ class PulseTestPanel(QDialog):
         for control in (self.enabled, self.freeze, self.reduce, self.slow):
             control.toggled.connect(self.apply)
         self.auto.toggled.connect(self.sync_auto)
+        self.variant.currentIndexChanged.connect(self.apply)
+        self.profile.currentTextChanged.connect(self.change_profile)
         self.state.currentIndexChanged.connect(self.apply)
         self.size.currentIndexChanged.connect(self.apply)
+        self.origin.currentIndexChanged.connect(self.beat.hard.clear)
         self.origin.currentIndexChanged.connect(self.apply)
         self.beat.state_changed.connect(self.apply)
         get_theme_manager().theme_changed.connect(self.refresh_theme)
@@ -439,8 +516,8 @@ class PulseTestPanel(QDialog):
         self.intensity = self._spin(1., 1.08, 1.04, .005, 3)
         self.sensitivity = self._spin(.25, 3., 1., .1, 2)
         self.smoothing = self._spin(.25, 4., 1., .25, 2)
-        for row, (name, control) in enumerate((("Escala máxima del pulso", self.intensity),
-                                              ("Sensibilidad de graves", self.sensitivity),
+        for row, (name, control) in enumerate((("A · Escala máxima", self.intensity),
+                                              ("A · Sensibilidad", self.sensitivity),
                                               ("Factor de suavizado", self.smoothing))):
             grid.addWidget(QLabel(name), row, 0)
             grid.addWidget(control, row, 1, 1, 2)
@@ -456,7 +533,7 @@ class PulseTestPanel(QDialog):
             grid.addWidget(a, row, 1)
             grid.addWidget(r, row, 2)
         controls.addLayout(grid)
-        controls.addWidget(QLabel("Bass Pulse: attack 35 ms, release 160 ms.\n"
+        controls.addWidget(QLabel("A · Bass Pulse: attack 35 ms, release 160 ms.\n"
                                  "Sincronización por energía; no calcula BPM.\n"
                                  "Cámara lenta: transiciones y simulación.\nLa FFT conserva su tiempo real."))
         controls.addStretch()
@@ -487,6 +564,12 @@ class PulseTestPanel(QDialog):
         for widget in self.previews:
             widget.update()
 
+    def change_profile(self, name):
+        self.beat.hard.set_profile(name)
+        self.beat.hits = 0
+        self.hero._pulse.peak = 1.
+        self.apply()
+
     def apply(self, *_):
         if self._applying:
             return
@@ -504,6 +587,7 @@ class PulseTestPanel(QDialog):
             self.beat.bass.enabled = self.bass_enabled.isChecked() and not self.reduce.isChecked() and not self.freeze.isChecked() and real
             if not self.beat.bass.enabled:
                 self.beat.bass.clear()
+                self.beat.hard.clear()
             self.beat.bass.maximum = self.intensity.value()
             self.beat.bass.sensitivity = self.sensitivity.value()
             state = self.beat.visual_state if real else ("music" if self.origin.currentIndex() == 1 else self.state.currentData())
@@ -514,6 +598,8 @@ class PulseTestPanel(QDialog):
             for widget in (self.emblem, *self.previews):
                 if widget._pulse is None:
                     widget.setPulsePreview(False)
+                widget._pulse.comparison = widget is self.hero
+                widget._pulse.use_hard = widget is not self.hero and self.variant.currentIndex() == 1
                 widget._pulse.set_music_provider(self.beat_frame if real else None)
                 widget.setPulsePreview(widget is not self.emblem or (self.enabled.isChecked() and self.isVisible()), *args)
             if real and self.isVisible() and not self.isMinimized():
@@ -554,7 +640,9 @@ class PulseTestPanel(QDialog):
             f"Timer: {'activo' if renderer.timer.isActive() else 'detenido'} · {renderer.timer.interval()} ms\n"
             f"Pinturas/s: {renderer.measured_fps or 0:.1f}\n"
             f"FFT: {sample.fft_size if sample else 0} · Fs {sample.sample_rate if sample else 0} Hz\n"
-            f"Bass Pulse: {beat.bass.enabled} · escala {visual.scale:.4f}"
+            f"Bass Pulse: {beat.bass.enabled} · A ×{visual.scale:.4f}\n"
+            f"B · flujo {beat.hard.flux:.3f} / umbral {beat.hard.threshold:.3f}\n"
+            f"{beat.hits} golpes · pico ×{renderer.peak:.4f} · p95 {renderer.p95_ms:.1f} ms"
         )
         self.fft_meter.setLevels(sample.display_bands if sample else (0.,)*16)
         self.three_meter.setLevels(visual.levels)
@@ -607,4 +695,7 @@ class PulseTestPanel(QDialog):
         self.auto_timer.stop()
         self.diagnostic_timer.stop()
         self.beat.stop()
+        self.variant.blockSignals(True)
+        self.variant.setCurrentIndex(0)
+        self.variant.blockSignals(False)
         super().hideEvent(event)

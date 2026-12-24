@@ -127,3 +127,11 @@ Regenerar iconos y variantes ejecutando:
 - `src/utils/resources.py`: caché de iconos/pixmaps y atributos DWM nativos de Windows 11 (modo oscuro, esquinas redondeadas, Mica opcional).
 - `src/ui/widgets.py`: `SakuraEmblemWidget` (flor de 5 pétalos con ecualizador de 3 barras), `SakuraPetalOverlay`, `RoundedCoverLabel` (placeholder Sakura), `NotchProgressBar`, `NusaIconButton`, `PageDotDockWidget`, `UpdateBannerWidget`.
 - `src/ui/settings_window.py`: ventana de Configuración & Acerca de con 9 secciones funcionales y vista previa en vivo.
+
+## Sakura Beat v0.3 · laboratorio
+
+La comparación comparte las tres barras de v0.2. En B el contorno único se expande
+alrededor del centro sin deformar las muescas. Soft, Balanced y Hard permiten un
+máximo de 3, 6 y 9 %. El halo usa el rosa de la flor y se omite por debajo de
+24 unidades lógicas y en alto contraste. El fotograma fijo y el movimiento reducido
+suprimen los impactos. El selector de barra comienza en A.
