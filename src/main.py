@@ -130,6 +130,17 @@ def main() -> int:
     app.setApplicationName("BentoBar")
     app.setWindowIcon(get_app_icon())
 
+    if not args.smoke_test:
+        from src.instance import Instance
+        try:
+            instance = Instance()
+            if not instance.enter(args.sakura_pulse):
+                return 0
+        except OSError as error:
+            from PySide6.QtWidgets import QMessageBox
+            QMessageBox.warning(None, "BentoBar", f"No se pudo asegurar una única instancia.\n{error}")
+            return 1
+
     cfg = load_config()
     get_theme_manager().configure(
         mode=cfg.theme_mode,
@@ -576,15 +587,30 @@ def main() -> int:
     notch.show()
     tray.show()
 
+    pulse_panel = None
+
+    def activate(action):
+        nonlocal pulse_panel
+        if action == b"L" and pulse_panel is None:
+            from src.ui.sakura_pulse import PulseTestPanel
+            from PySide6.QtGui import QAction
+            pulse_panel = PulseTestPanel(notch._mini_dot, controller, phone_audio)
+            pulse_action = QAction("Sakura Beat · Diagnóstico experimental", tray)
+            pulse_action.triggered.connect(lambda: activate(b"L"))
+            tray.contextMenu().insertAction(tray.contextMenu().actions()[-1], pulse_action)
+            app.aboutToQuit.connect(pulse_panel.close)
+        if action == b"L" or (pulse_panel and pulse_panel.isVisible()):
+            pulse_panel.showNormal()
+            pulse_panel.raise_()
+            pulse_panel.activateWindow()
+        else:
+            notch.show()
+            notch.raise_()  # The compact bar intentionally never steals keyboard focus.
+
+    if not args.smoke_test:
+        instance.requested.connect(activate)
     if args.sakura_pulse:
-        from src.ui.sakura_pulse import PulseTestPanel
-        pulse_panel = PulseTestPanel(notch._mini_dot, controller, phone_audio)
-        pulse_panel.show()
-        from PySide6.QtGui import QAction
-        pulse_action = QAction("Sakura Beat · Diagnóstico experimental", tray)
-        pulse_action.triggered.connect(lambda: (pulse_panel.show(), pulse_panel.raise_()))
-        tray.contextMenu().insertAction(tray.contextMenu().actions()[-1], pulse_action)
-        app.aboutToQuit.connect(pulse_panel.close)
+        activate(b"L")
 
     if args.smoke_test:
         demo_track = TrackInfo(
