@@ -57,6 +57,8 @@ installer/BentoBar.iss      Instalador Inno Setup (por usuario, sin admin)
 bentobar.spec               Especificación PyInstaller
 scripts/generate_icon.py    Regenera BentoBar.ico (9 tamaños), icon.ico, Logo_dark.png y check_*.png
 scripts/build_exe.ps1       Compilación completa EXE + Instalador
+scripts/setup_dev.ps1       Bootstrap de entorno local (.venv, deps, ADB/ISCC/gh, self-check)
+requirements-dev.txt        Dependencias de ejecución + PyInstaller
 tests/test_core.py          Suite de pruebas unitarias, contraste WCAG AA y red
 DESIGN_SYSTEM.md            Referencia visual y tokens Sakura Edition
 CHANGELOG.md                Historial de versiones

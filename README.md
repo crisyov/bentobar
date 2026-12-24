@@ -47,6 +47,13 @@ Desde [GitHub Releases](https://github.com/crisyov/bentobar/releases):
 - **`BentoBar-Setup-v2.0.0.exe`**: instalador por usuario (sin permisos de administrador, acceso directo e inicio automático opcional).
 - **`BentoBar.exe`**: ejecutable portable todo en uno.
 
+### Configurar en una PC nueva (desarrollo con Codex / Antigravity)
+```powershell
+git clone https://github.com/crisyov/bentobar.git
+cd bentobar
+.\scripts\setup_dev.ps1
+```
+
 ### Ejecutar desde código fuente
 Haz doble clic en **`Iniciar_BentoBar.vbs`** o **`run.bat`**, o ejecuta:
 ```powershell
